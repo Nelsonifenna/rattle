@@ -7,6 +7,7 @@ struct Terms {
     before: Option<u128>,
     after: Option<u128>,
     credit: u128,
+    reason11_credit: u128,
     debit: u128,
     burn: u128,
     incoming: u128,
@@ -75,7 +76,11 @@ impl Account {
 
     fn record(&mut self, row: &Value) -> Result<()> {
         let t = self.currencies.entry(currency(row)?).or_default();
-        add(&mut t.credit, amount(row, "creditAmount")?)?;
+        let credit = amount(row, "creditAmount")?;
+        add(&mut t.credit, credit)?;
+        if row["reason"] == 11 {
+            add(&mut t.reason11_credit, credit)?;
+        }
         add(&mut t.debit, amount(row, "debitAmount")?)?;
         add(&mut t.burn, amount(row, "burnAmount")?)?;
         t.records
@@ -107,6 +112,7 @@ pub(super) fn project(history: &Value, graph: &Value, gaps: &mut Vec<Value>) -> 
     let mut matched = 0;
     let mut differences = 0;
     let mut missing = 0;
+    let mut overlaps = 0;
     for block in array(history, "blockAssertions")? {
         let id = text(block, "blockId")?;
         let Some(actors) = scope.get(id) else {
@@ -149,8 +155,26 @@ pub(super) fn project(history: &Value, graph: &Value, gaps: &mut Vec<Value>) -> 
             for (currency, t) in currencies {
                 let old = t.before.unwrap_or(0);
                 let new = t.after.unwrap_or(0);
-                let delta = complete
-                    .then(|| residual([old, t.credit, t.incoming], [new, t.debit, t.outgoing]));
+                // Reason 11 can coincide with incoming value. Block totals do
+                // not link the credit to a particular message or amount.
+                let overlap = t.reason11_credit.min(t.incoming);
+                let balance = |shared| {
+                    residual(
+                        [old, t.credit, t.incoming - shared],
+                        [new, t.debit, t.outgoing],
+                    )
+                };
+                let delta = if !complete {
+                    None
+                } else if overlap > 0 {
+                    overlaps += 1;
+                    gaps.push(json!({"code":"POSSIBLE_CREDIT_OVERLAP","block":id,
+                        "account":account,"currencyId":currency,"maximumOverlap":overlap.to_string(),
+                        "minimumResidual":balance(overlap),"maximumResidual":balance(0)}));
+                    None
+                } else {
+                    Some(balance(0))
+                };
                 if let Some(value) = &delta {
                     if value == "0" {
                         matched += 1;
@@ -170,7 +194,7 @@ pub(super) fn project(history: &Value, graph: &Value, gaps: &mut Vec<Value>) -> 
     }
     Ok(
         json!({"scope":"whole-account-block","matched":matched,"differences":differences,
-        "missingAccountImages":missing,"rows":rows}),
+        "possibleOverlaps":overlaps,"missingAccountImages":missing,"rows":rows}),
     )
 }
 
@@ -187,6 +211,37 @@ mod tests {
         assert_eq!(residual([u128::MAX; 3], [0; 3]), sum);
         assert_eq!(residual([0; 3], [u128::MAX; 3]), format!("-{sum}"));
         assert!(add(&mut { u128::MAX }, 1).is_err());
+    }
+
+    #[test]
+    fn bounds_overlapping_credit_without_assuming_a_message_link() {
+        let id = "c".repeat(64);
+        let who = format!("{id}:{id}");
+        let m = json!({"location":"consumed","destination":who,
+            "value":[{"currencyId":3,"amount":"5"}]});
+        let graph = json!({"observations":[{"block":"x","message":m}]});
+        for (credit, after, lower, upper) in [
+            ("5", "5", "0", "5"),
+            ("2", "7", "-2", "0"),
+            ("9", "11", "-2", "3"),
+            ("2", "9", "-4", "-2"),
+            ("2", "1", "4", "6"),
+        ] {
+            let history = json!({"blockAssertions":[{"blockId":"x","queueInternal":[m],
+                "accountUpdates":[{"dappId":id,"accountId":id,"body":{"previousBalances":[],
+                    "nextBalances":[{"currencyId":3,"amount":after}]}}],
+                "economicsRecords":[{"dappId":id,"accountId":id,"currencyId":3,"reason":11,
+                    "creditAmount":credit,"debitAmount":"0","burnAmount":"0"}]}]});
+            let mut gaps = vec![];
+            let r = project(&history, &graph, &mut gaps).unwrap();
+            assert_eq!(r["matched"], 1); // SHELL only
+            assert_eq!(r["possibleOverlaps"], 1);
+            assert!(r["rows"][1]["residual"].is_null());
+            assert_eq!(gaps.len(), 1);
+            assert_eq!(gaps[0]["code"], "POSSIBLE_CREDIT_OVERLAP");
+            assert_eq!(gaps[0]["minimumResidual"], lower);
+            assert_eq!(gaps[0]["maximumResidual"], upper);
+        }
     }
 
     #[test]

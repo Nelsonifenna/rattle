@@ -40,6 +40,7 @@ def main(folder):
             actors.add(message["destination"])
 
     rows = []
+    overlaps = []
     matched = differences = missing = 0
     for block in history["blockAssertions"]:
         block_id = block["blockId"]
@@ -111,12 +112,19 @@ def main(folder):
                 before, after = values["before"] or 0, values["after"] or 0
                 residual = None
                 if complete:
-                    residual = str(before + values["credit"] + values["incoming"]
-                                   - after - values["debit"] - values["outgoing"])
-                    if residual == "0":
-                        matched += 1
+                    high = (before + values["credit"] + values["incoming"]
+                            - after - values["debit"] - values["outgoing"])
+                    shared = min(values["incoming"], sum(int(r["credit"]) for r in values["records"]
+                                                         if r["reason"] == 11))
+                    if shared:
+                        overlaps.append({"code": "POSSIBLE_CREDIT_OVERLAP", "block": block_id,
+                                         "account": account_id, "currencyId": currency_id,
+                                         "maximumOverlap": str(shared), "minimumResidual": str(high - shared),
+                                         "maximumResidual": str(high)})
                     else:
-                        differences += 1
+                        residual = str(high)
+                        matched += high == 0
+                        differences += high != 0
                 rows.append({
                     "block": block_id, "account": account_id, "currencyId": currency_id,
                     "before": str(before) if account["previous"] else None,
@@ -128,17 +136,20 @@ def main(folder):
                     "outgoing": str(values["outgoing"]), "records": values["records"],
                     "transfers": values["transfers"], "residual": residual})
 
+    if overlaps != [g for g in report["gaps"] if g["code"] == "POSSIBLE_CREDIT_OVERLAP"]:
+        fail("credit overlap bounds differ from independent calculation")
     actual = report["economics"]["reconciliation"]
     expected = {"scope": "whole-account-block", "matched": matched,
-                "differences": differences, "missingAccountImages": missing, "rows": rows}
+                "differences": differences, "possibleOverlaps": len(overlaps),
+                "missingAccountImages": missing, "rows": rows}
     if actual != expected:
         for key in expected:
             if actual.get(key) != expected[key]:
                 fail(f"{key} differs from independent calculation")
-    if (differences or missing) and report["exit"] != 5:
+    if (overlaps or differences or missing) and report["exit"] != 5:
         fail("exit code does not reflect balance differences or missing images")
     print(f"verified {len(rows)} currency rows, {matched} matched, "
-          f"{differences} differences, {missing} incomplete account images")
+          f"{differences} differences, {len(overlaps)} possible overlaps, {missing} incomplete account images")
 
 
 def challenge(folder, driver):

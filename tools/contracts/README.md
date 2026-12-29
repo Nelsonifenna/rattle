@@ -379,6 +379,8 @@ For each selected account and block, the report includes SHELL and every currenc
 
 Count outgoing value at production and incoming value at delivery, including callback transfers. The reserve is a budget and burn is already recorded alongside the debit
 
+When a reason 11 credit and incoming value share an account, block and currency, the records do not show how much they overlap. With both images available, `POSSIBLE_CREDIT_OVERLAP` gives the residual range from maximum overlap to none. The row stays out of both match and difference counts, with a null residual and exit 5
+
 A missing currency in a known image counts as zero with `beforePresent` or `afterPresent` set to false. A missing image leaves the amount, presence and residual null
 
 Exit 5 keeps the report with `UNEXPLAINED_BALANCE` for each nonzero residual or `ACCOUNT_IMAGE_UNAVAILABLE` once per incomplete account block

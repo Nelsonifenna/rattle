@@ -353,8 +353,11 @@ fn main() -> ExitCode {
         let balances = &report["economics"]["reconciliation"];
         if balances.is_object() {
             eprintln!(
-                "{} currency rows matched · {} differences · {} account blocks missing images",
-                balances["matched"], balances["differences"], balances["missingAccountImages"]
+                "{} currency rows matched · {} differences · {} possible overlaps · {} account blocks missing images",
+                balances["matched"],
+                balances["differences"],
+                balances["possibleOverlaps"],
+                balances["missingAccountImages"]
             );
         }
         let count = |v: &Value| v.as_array().map_or(0, Vec::len);

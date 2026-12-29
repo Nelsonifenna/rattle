@@ -156,10 +156,11 @@
     },
     "reconciliation": {
       "type": "object", "additionalProperties": false,
-      "required": ["scope", "matched", "differences", "missingAccountImages", "rows"],
+      "required": ["scope", "matched", "differences", "possibleOverlaps", "missingAccountImages", "rows"],
       "properties": {
         "scope": {"const": "whole-account-block"},
         "matched": {"$ref": "#/$defs/count"}, "differences": {"$ref": "#/$defs/count"},
+        "possibleOverlaps": {"$ref": "#/$defs/count"},
         "missingAccountImages": {"$ref": "#/$defs/count"},
         "rows": {"type": "array", "items": {"$ref": "#/$defs/currencyRow"}}
       }
