@@ -936,6 +936,15 @@ fn inspect_window_selects_deliveries_but_never_certifies_a_partition() {
     );
     assert_eq!(r["routing"]["split"], "unverified");
     assert_eq!(r["settlement"], "unknown");
+    assert!(r["economics"].get("reconciliation").is_none());
+    let mut selection = serde_json::to_value(&sel).unwrap();
+    assert!(selection.get("reconcile").is_none());
+    selection["reconcile"] = json!(true);
+    let checked = run(&serde_json::from_value(selection).unwrap());
+    assert_eq!(checked["exit"], 5);
+    assert_eq!(checked["gaps"][0]["code"], "ACCOUNT_IMAGE_UNAVAILABLE");
+    assert_eq!(checked["graph"], r["graph"]);
+    assert_eq!(checked["settlement"], "unknown");
     sel = serde_json::from_value(
         json!({"kind":"message","id":hash(6),"from":null,"to":13,"findSplits":false}),
     )

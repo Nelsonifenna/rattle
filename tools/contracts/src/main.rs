@@ -350,9 +350,16 @@ fn main() -> ExitCode {
     }
     println!("{report:#}");
     if report["schema"] == "wc/avm-inspection/1" {
+        let balances = &report["economics"]["reconciliation"];
+        if balances.is_object() {
+            eprintln!(
+                "{} currency rows matched · {} differences · {} account blocks missing images",
+                balances["matched"], balances["differences"], balances["missingAccountImages"]
+            );
+        }
         let count = |v: &Value| v.as_array().map_or(0, Vec::len);
         eprintln!(
-            "{} blocks · {} messages · {} cross-thread candidates · {} graph/window gaps · {} unresolved ledger entries · settlement unknown · exit {exit}",
+            "{} blocks · {} messages · {} cross-thread candidates · {} inspection gaps · {} unresolved ledger entries · settlement unknown · exit {exit}",
             report["coverage"]["blocks"],
             count(&report["graph"]["messageIds"]),
             count(&report["routing"]["candidates"]),

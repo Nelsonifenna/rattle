@@ -145,7 +145,8 @@
       "properties": {
         "kind": {"enum": ["account", "message", "dapp"]}, "id": {"type": "string"},
         "from": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/u32"}]},
-        "to": {"$ref": "#/$defs/u32", "minimum": 1}, "findSplits": {"type": "boolean"}
+        "to": {"$ref": "#/$defs/u32", "minimum": 1}, "findSplits": {"type": "boolean"},
+        "reconcile": {"const": true}
       },
       "if": {"properties": {"kind": {"const": "account"}}},
       "then": {"properties": {"id": {"$ref": "#/$defs/address"}}},
@@ -153,7 +154,47 @@
       "allOf": [{"if": {"properties": {"findSplits": {"const": true}}},
         "then": {"properties": {"kind": {"const": "dapp"}}}}]
     },
+    "reconciliation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["scope", "matched", "differences", "missingAccountImages", "rows"],
+      "properties": {
+        "scope": {"const": "whole-account-block"},
+        "matched": {"$ref": "#/$defs/count"}, "differences": {"$ref": "#/$defs/count"},
+        "missingAccountImages": {"$ref": "#/$defs/count"},
+        "rows": {"type": "array", "items": {"$ref": "#/$defs/currencyRow"}}
+      }
+    },
+    "currencyRow": {
+      "type": "object", "additionalProperties": false,
+      "required": ["block", "account", "currencyId", "before", "after", "beforePresent", "afterPresent",
+        "credit", "debit", "burn", "incoming", "outgoing", "records", "transfers", "residual"],
+      "properties": {
+        "block": {"$ref": "#/$defs/hash"}, "account": {"$ref": "#/$defs/address"}, "currencyId": {"$ref": "#/$defs/u32"},
+        "before": {"$ref": "#/$defs/optionalDecimal"}, "after": {"$ref": "#/$defs/optionalDecimal"},
+        "beforePresent": {"type": ["boolean", "null"]}, "afterPresent": {"type": ["boolean", "null"]},
+        "credit": {"$ref": "#/$defs/decimal"}, "debit": {"$ref": "#/$defs/decimal"}, "burn": {"$ref": "#/$defs/decimal"},
+        "incoming": {"$ref": "#/$defs/decimal"}, "outgoing": {"$ref": "#/$defs/decimal"},
+        "residual": {"type": ["string", "null"], "pattern": "^(0|-?[1-9][0-9]{0,39})$"},
+        "records": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["ordinal", "reason", "credit", "debit", "burn"],
+          "properties": {
+            "ordinal": {"$ref": "#/$defs/count"}, "reason": {"$ref": "#/$defs/count"},
+            "credit": {"$ref": "#/$defs/decimal"}, "debit": {"$ref": "#/$defs/decimal"}, "burn": {"$ref": "#/$defs/decimal"}
+          }
+        }},
+        "transfers": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["messageId", "queueIndex", "direction", "amount"],
+          "properties": {
+            "messageId": {"$ref": "#/$defs/hash"}, "queueIndex": {"$ref": "#/$defs/count"},
+            "direction": {"enum": ["in", "out"]}, "amount": {"$ref": "#/$defs/decimal"}
+          }
+        }}
+      }
+    },
     "inspection": {
+      "allOf": [{"if": {"properties": {"selection": {"required": ["reconcile"]}}},
+      "then": {"properties": {"economics": {"required": ["reconciliation"]}}},
+      "else": {"properties": {"economics": {"not": {"required": ["reconciliation"]}}}}}],
       "type": "object", "additionalProperties": false,
       "required": ["schema", "operation", "target", "selection", "network", "genesis", "endpoint", "parser",
         "historySha256", "genesisTrust", "anchor", "finality", "settlement", "historicalEligible", "runtimeAdmission",
@@ -193,6 +234,7 @@
           "type": "object", "additionalProperties": false,
           "required": ["calls", "balanceCurrencyId", "balanceScope", "balances", "unresolved"],
           "properties": {"balanceCurrencyId": {"const": 2}, "balanceScope": {"const": "whole-account-block"},
+            "reconciliation": {"$ref": "#/$defs/reconciliation"},
             "balances": {"$ref": "#/$defs/ledger/properties/balances"}, "unresolved": {"$ref": "#/$defs/gaps"},
             "calls": {"type": "array", "items": {
               "type": "object", "required": ["messageId", "sender", "receiver", "request", "callback", "perCallFee", "feePayer"],

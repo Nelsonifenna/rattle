@@ -1,7 +1,7 @@
 //! Keep transfers per message and balance changes per account and block.
 use super::*;
 
-pub(super) fn project(history: &Value, graph: &Value) -> Result<Value> {
+pub(super) fn scope(graph: &Value) -> Result<BTreeMap<&str, BTreeSet<&str>>> {
     let mut scope = BTreeMap::<_, BTreeSet<_>>::new();
     for row in array(graph, "observations")? {
         let actors = scope.entry(text(row, "block")?).or_default();
@@ -14,6 +14,11 @@ pub(super) fn project(history: &Value, graph: &Value) -> Result<Value> {
             actors.insert(text(m, "destination")?);
         }
     }
+    Ok(scope)
+}
+
+pub(super) fn project(history: &Value, graph: &Value) -> Result<Value> {
+    let scope = scope(graph)?;
     let ledger = ledger::scoped(history, Some(&scope))?;
     let balances = array(&ledger, "balances")?;
     let unresolved = array(&ledger, "gaps")?;

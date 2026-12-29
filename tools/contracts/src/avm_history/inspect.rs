@@ -3,6 +3,7 @@ use super::*;
 use std::collections::BTreeMap;
 mod graph;
 mod money;
+mod reconcile;
 mod routing;
 
 #[derive(clap::Args)]
@@ -18,6 +19,9 @@ pub(crate) struct Args {
     /// Search for same-DApp deliveries across different provider thread labels
     #[arg(long, requires = "dapp")]
     find_splits: bool,
+    /// Reconcile balances in every observed currency across each selected account block
+    #[arg(long)]
+    reconcile: bool,
     /// Inclusive Unix second. Omit for one window
     #[arg(long)]
     from: Option<u32>,
@@ -55,6 +59,8 @@ pub(super) struct Selection {
     from: Option<u32>,
     to: u32,
     find_splits: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    reconcile: bool,
 }
 impl Selection {
     pub(super) fn validate(&self) -> Result<()> {
@@ -197,6 +203,7 @@ pub(crate) fn run(args: Args) -> Result<Value> {
         from: args.from,
         to,
         find_splits: args.find_splits,
+        reconcile: args.reconcile,
     };
     sel.validate()?;
     let mut peer = args.peer;
@@ -321,7 +328,10 @@ pub(super) fn report(
     let mut graph = graph::project(blocks, &links, &sel.kind, &sel.id)?;
     gaps.extend_from_slice(array(&graph, "gaps")?);
     graph.as_object_mut().unwrap().remove("gaps");
-    let money = money::project(&history, &graph)?;
+    let mut money = money::project(&history, &graph)?;
+    if sel.reconcile {
+        money["reconciliation"] = reconcile::project(&history, &graph, &mut gaps)?;
+    }
     let routing = routing::project(blocks, &routes, &graph, &history["sdkConfigHash"], sel)?;
     let report = json!({"schema":"wc/avm-inspection/1","operation":"inspect","target":"acki-avm-v2",
         "selection":sel,"network":primary["network"],"genesis":primary["genesis"],"endpoint":primary["endpoint"],
@@ -345,6 +355,7 @@ mod tests {
             from: Some(1),
             to: 2,
             find_splits: false,
+            reconcile: false,
         };
         assert!(s.validate().is_ok());
         s.find_splits = true;
