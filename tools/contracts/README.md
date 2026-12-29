@@ -304,6 +304,63 @@ The default minter list is empty. For a network with minters pass `--system-mint
 
 Keep the outer index digest separately. The audit checks each nested capture, reconstructs the reads and runs the pinned reader without network access. It recomputes both the SDK output in `history.json` and the [report](schemas/avm-history.json) in `report.json`
 
+### Inspect AVM messages
+
+Follow a message in public blocks with the [pinned reader](#replay-avm-history-offline), then replay the report offline
+
+```sh
+minters="$SDK_SOURCE/host/verification-tests/fixtures/shellnet/system-minters.txt"
+rattle-contract inspect avm --endpoint https://shellnet.ackinacki.org \
+  --system-minters "$minters" --from 1798445344 --to 1798445368 \
+  --message "$(jq -r '.calls[0].originId' acceptance/shellnet-boundaries.json)" \
+  --out "$run/inspection" > "$run/inspection.json"
+jq '.graph.calls[] | {messageId, delivery, status: .callback.remoteStatus}' "$run/inspection.json"
+rattle-contract audit avm-history --evidence "$run/inspection" \
+  --index-sha256 "$(jq -er .indexSha256 "$run/inspection.json")"
+```
+
+Choose one selector and use 64 lowercase hex digits per ID
+
+| Selector | Follow |
+|---|---|
+| `--message ID` | An external input, request or callback in either direction |
+| `--account DAPP:ACCOUNT` | Messages sent or received by the account |
+| `--dapp DAPP` | Messages involving the DApp, including calls to other DApps |
+| `--dapp DAPP --find-splits` | Keep the graph and restrict routing candidates to this DApp |
+
+For other endpoints, add `--network NAME --genesis ID` or pass `--config FILE` with a JSON object containing `endpoint`, `network` and `genesis`
+
+For offline selection, use `--snapshot DIR --index-sha256 HASH` and repeat `--peer DIR HASH` for older windows from the same provider, each window must share a block with the preceding window and reach further back
+
+Use Unix seconds, including `--from` and excluding `--to`
+
+The reader starts with up to 256 blocks before `--to`, which defaults to the current second, and keeps shorter windows when the provider runs out of history
+
+With `--from` the reader overlaps windows until it reaches an earlier block, runs out of history, stops making progress or reaches 16 windows or 48 MiB of inputs
+
+Keep the index digest separately for [offline audit](#replay-avm-history-offline), without `--out` the driver discards the temporary bundle
+
+| [Report](schemas/avm-history.json) | What to check |
+|---|---|
+| `graph.edges` | Each callback matches its request, execution positions apply within a block and `isolated-input` marks an inferred link |
+| `economics.calls` | Count each transfer once, even when both ends of a queue appear |
+| `economics.balances` | Check the sender at production and the receiver at delivery, SHELL totals cover the whole account block |
+| `economics.unresolved` | Check missing images and unexplained changes, the fee and its payer remain unknown |
+| `routing.configuration` | Compare SDK and block hashes, a difference leaves the changed parameter unknown |
+| `routing.candidates` | Inspect same-DApp wire inputs delivered across different provider thread labels, the labels alone cannot establish a split or settlement |
+
+When several inputs share an execution position, the report marks each selected input and child with `AMBIGUOUS_ORIGIN` and leaves the parent unset
+
+Exit 5 preserves a partial report for a missing selection, incomplete window, ambiguous origin or missing delivery
+
+Exit 0 means the selected graph has no reported gaps, the ledger can still have unresolved entries and the candidate list can be empty
+
+Run the [read-only check](acceptance/inspect_avm.sh) against eight published calls and replay saved pages on localhost with a missing callback, a short first window and an earlier history cutoff
+
+```sh
+bash acceptance/inspect_avm.sh rattle-contract "$minters" "$run/trial"
+```
+
 ### Replay AVM routes
 
 Choose a Block Manager and an exclusive upper bound in Unix seconds. Read 1–256 blocks across all threads. No account lookup or transaction is needed

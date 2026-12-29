@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- [Inspect AVM messages](tools/contracts/README.md#inspect-avm-messages) by ID, account or DApp and replay the saved blocks offline
 - [Compare AVM payment traces](tools/contracts/README.md#compare-the-sdk-router-and-shellnet) and [replay FUEL exhaustion and frozen delivery](tools/contracts/README.md#check-fuel-exhaustion-and-frozen-delivery) from Shellnet blocks
 - [Check an AVM payment](tools/contracts/README.md#check-avm-payments) from the sender’s reserve to the receiver or callback. [Replay eight Shellnet calls](tools/contracts/README.md#repeat-the-shellnet-experiment) from public blocks
 - [Trace an AVM call](tools/contracts/README.md#link-events-to-a-block-window) from indexed events to the delivery, callback and both accounts’ block totals
