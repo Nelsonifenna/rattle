@@ -2020,6 +2020,34 @@ impl Refusal {
         !matches!(self.kind, Scope | NotChecked)
     }
 
+    /// The lookup failed for a reason other than an optional name being absent.
+    pub(crate) fn bars_fallback(&self) -> bool {
+        use crate::message::WhyNot;
+        (self.message.not_had()).any(|why| {
+            !matches!(
+                why,
+                WhyNot::NoSuchBeginning { .. }
+                    | WhyNot::NoSuchChild { .. }
+                    | WhyNot::NoSuchName { .. }
+            )
+        })
+    }
+
+    /// Whether a caught path refusal must keep the module from a checked file.
+    /// A plug-in may deliberately use a fallback for an absent name, but the path can appear or become visible later.
+    pub(crate) fn needs_recheck(&self) -> bool {
+        (self.message.not_had()).any(|why| {
+            matches!(
+                why,
+                crate::message::WhyNot::Private { .. }
+                    | crate::message::WhyNot::NoSuchBeginning { .. }
+                    | crate::message::WhyNot::NoSuchChild { .. }
+                    | crate::message::WhyNot::NoSuchName { .. }
+                    | crate::message::WhyNot::NotPassedOn { .. }
+            )
+        })
+    }
+
     pub fn new(at: Span, message: impl Into<crate::message::Message>) -> Refusal {
         Refusal {
             at,
@@ -2562,8 +2590,11 @@ impl<'s, 'a, 't> Scope<'s, 'a, 't> {
     /// Nothing is read while another group stands in the place of the one that antt lent
     /// ([`Scope::group`]).
     ///
-    /// An `Err` is the plug-in's to pass on or to drop. But the module is stopped if a path in the term
-    /// ended at a module that was stopped, is not enabled or was carried by no step. A refusal at a limit, or for a bug of antt's, refuses the use in hand. And if a use of syntax in the
+    /// An `Err` is the plug-in's to pass on or to drop. An absent name (`NoSuchBeginning`, `NoSuchChild`, or `NoSuchName`) may be used for a fallback. A private path (`Private` or
+    /// `NotPassedOn`) is denied: dropping its refusal still refuses the use. Other path refusals, such as an unusable or unresolved path, a cycle, a stopped or disabled module, or a
+    /// limit also refuse the use. A caught absent-name, private, or not-passed-on refusal is kept as a cache observation, so a later check retries the path if it appears or becomes visible.
+    /// A refusal for a bug of antt's also refuses the use in hand.
+    /// And if a use of syntax in the
     /// term misused the group, or left another in its place, going on gains nothing: antt refuses the
     /// use in hand, every use around it, and every use in a term that one of them asks for later, with
     /// the first such report, whatever `build` returns. A misuse stays on the group

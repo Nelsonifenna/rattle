@@ -838,6 +838,8 @@ pub struct Scoper<'a, 't> {
     bound_in_the_file: std::cell::OnceCell<crate::hash::TextSet<&'a str>>,
     /// what [`Scoper::may_miss_more`] has noted, for [`Admit::refused_too`]
     missed: Vec<(Span, ScopeError)>,
+    /// a plug-in caught a refusal for an unavailable path; its fallback cannot be checked from a file
+    recheck_on_refusal: bool,
     free_names: Option<unbound::Free>,
     file: FileId,
     globals: Looked<'a>,
@@ -1383,6 +1385,7 @@ impl<'a, 't> Scoper<'a, 't> {
             whole: cst,
             bound_in_the_file: Default::default(),
             missed: Vec::new(),
+            recheck_on_refusal: false,
             free_names: None,
             file,
             globals: Looked::new(globals),
