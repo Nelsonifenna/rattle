@@ -92,7 +92,7 @@ fn graph<'a>(files: impl IntoIterator<Item = &'a str>) -> Result<Set<String>> {
     }
     query(&labels)
 }
-// Narrow edits only inside the indented steps of one independent job.
+// Compare the workflow outside one independent job's execution settings.
 // A changed trigger, permission, condition or anchor keeps the full plan.
 fn step_change(old: &str, new: &str) -> Option<&'static str> {
     fn split<'a>(s: &'a str, job: &str) -> Option<(&'a str, &'a str)> {
@@ -102,24 +102,36 @@ fn step_change(old: &str, new: &str) -> Option<&'static str> {
             return None;
         }
         let mut offset = start.len() + key.len();
+        let mut begin = None;
         let mut steps = false;
         for line in rest.split_inclusive('\n') {
-            if steps {
+            if !steps && line == "    steps:\n" {
+                begin.get_or_insert(offset);
+                steps = true;
+            } else if !steps && matches!(line, "    env:\n" | "    defaults:\n") {
+                begin.get_or_insert(offset);
+            } else if begin.is_some() {
                 if !line.trim().is_empty() && !line.starts_with("      ") {
                     break;
                 }
                 if line.trim_start().starts_with('&') || line.contains(": &") {
                     return None;
                 }
-            } else if line == "    steps:\n" {
-                steps = true;
             } else if !line.starts_with("    ") {
                 return None;
             }
             offset += line.len();
         }
-        let prefix = s[..offset].rfind("\n    steps:\n")?;
-        steps.then_some((&s[..prefix], &s[offset..]))
+        steps.then_some((&s[..begin?], &s[offset..]))
+    }
+    // A direct selector output belongs to the leaf job only while no other
+    // part of the workflow references it. Compare all other bytes unchanged.
+    fn without_contract_plan(prefix: &str, suffix: &str) -> Option<String> {
+        const FLAG: &str = "\n      contracts: ${{ steps.select.outputs.contracts }}\n";
+        const PLAN: &str = "      contract_steps: ${{ steps.select.outputs.contract_steps }}\n";
+        let outside = prefix.replacen(&format!("{FLAG}{PLAN}"), FLAG, 1);
+        (!outside.contains("contract_steps") && !suffix.contains("contract_steps"))
+            .then_some(outside)
     }
     if old == new {
         return None;
@@ -131,8 +143,12 @@ fn step_change(old: &str, new: &str) -> Option<&'static str> {
         ("caller-contracts", "caller"),
         ("antt", "check_antt"),
     ] {
-        if let Some(parts) = split(old, job)
-            && Some(parts) == split(new, job)
+        if let (Some((before, tail)), Some((after, rest))) = (split(old, job), split(new, job))
+            && tail == rest
+            && (before == after
+                || job == "contracts"
+                    && without_contract_plan(before, tail)
+                        .is_some_and(|prefix| Some(prefix) == without_contract_plan(after, rest)))
         {
             return Some(input);
         }
@@ -198,6 +214,49 @@ fn contracts_step_after_blank_lines() {
             old,
             &new.replace("  next:", "    timeout-minutes: 10\n  next:")
         ),
+        None
+    );
+}
+
+#[test]
+fn scoped_plan_output_and_local_setup() {
+    let old = "jobs:
+  changes:
+    outputs:
+      contracts: ${{ steps.select.outputs.contracts }}
+  contracts:
+    if: enabled
+    steps:
+      - run: old
+  other:
+    steps:
+      - run: unrelated
+";
+    let new = old.replace("  contracts:\n    if:", "      contract_steps: ${{ steps.select.outputs.contract_steps }}\n  contracts:\n    if:")
+        .replace("    steps:\n      - run: old", "    env:
+      PLAN: ${{ needs.changes.outputs.contract_steps }}
+    defaults:
+      run:
+        working-directory: tools/contracts
+    steps:
+      - run: new");
+    assert_eq!(step_change(old, &new), Some("contract"));
+    assert_eq!(step_change(&new, old), Some("contract"));
+    for changed in [
+        new.replace("if: enabled", "if: disabled"),
+        new.replace("run: unrelated", "run: different"),
+        new.replace(
+            "steps.select.outputs.contract_steps",
+            "steps.select.outputs.wasm",
+        ),
+        new.replace("    env:", "    permissions: write-all\n    env:"),
+        new.replace("PLAN: ", "PLAN: &shared "),
+    ] {
+        assert_eq!(step_change(old, &changed), None);
+    }
+    let consumer = "      - run: echo ${{ needs.changes.outputs.contract_steps }}\n";
+    assert_eq!(
+        step_change(&format!("{old}{consumer}"), &format!("{new}{consumer}")),
         None
     );
 }
