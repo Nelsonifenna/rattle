@@ -451,6 +451,8 @@ pub fn verify() -> Result<()> {
         ("spec/k.spec.md", "tvm"),
         ("spec/tvm.spec.md", "tvm"),
         ("spec/wasm-contracts.spec.md", "contracts"),
+        ("spec/wasm.avm.spec.md", "contracts"),
+        ("spec/wasm.near.spec.md", "contracts"),
         ("docs/install", "callers installer"),
         ("docs/index.html", ""),
         ("lighthouserc.js", "lint"),

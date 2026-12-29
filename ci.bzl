@@ -14,6 +14,8 @@ _FILES = {
     ],
     "contract": [
         "spec/wasm-contracts.spec.md",
+        "spec/wasm.avm.spec.md",
+        "spec/wasm.near.spec.md",
     ],
     "sdk": [".github/scripts/avm-sdk.sh"],
     "install": [
