@@ -39,10 +39,8 @@ done
 "$driver" inspect --target acki-avm-v2 --wasm "$out/contract.wasm" --acab "$out/contract.acab" \
   --descriptor "$out/contract.descriptor" > "$out/inspect.json"
 "$driver" audit metered-price --evidence "$out/contract.wasm" > "$out/price.json"
-for version in 0.7.4 0.7.7; do
-  sdk=$old
-  if [[ $version == 0.7.7 ]]; then sdk=$new; fi
-  dest="$out/$version"
+replay() {
+  local version=$1 sdk=$2 dest="$out/$1" profile kind
   echo "Run $version"
   python3 -B "$here/meter_stand.py" "$sdk" "$out" "$dest"
   profile="$sdk/profiles/wasmtime-release-profile.v1"
@@ -54,5 +52,16 @@ for version in 0.7.4 0.7.7; do
       --manifest-path "$guest/Cargo.toml" --tests "$dest/$kind.jsonl" \
       --wasmtime-profile "$profile" > "$dest/$kind-tests.json"
   done
-done
+  echo "Completed $version"
+}
+
+# Both hosts read the same guest. Wait for both before checking or removing it.
+replay 0.7.4 "$old" &
+old_pid=$!
+replay 0.7.7 "$new" &
+new_pid=$!
+status=0
+wait "$old_pid" || status=$?
+wait "$new_pid" || status=$?
+if (( status != 0 )); then exit "$status"; fi
 python3 -B "$here/meter_check.py" "$out" > "$out/settlement.json"
