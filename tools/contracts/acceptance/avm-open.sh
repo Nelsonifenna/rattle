@@ -7,7 +7,7 @@ adapter="$here/../adapters/acki"
 sdk=$(realpath -e "${SDK_SOURCE:?Set SDK_SOURCE to the extracted Linux x86_64 SDK 0.7.7}")
 if [[ $# != 1 && ! ( $# == 3 && ( $2 == --wasm || $2 == --reference || $2 == --reserves ) ) &&
       ! ( $# == 4 && $2 == --routes ) ]]; then
-  echo "usage: $0 --fetch | OUT [--wasm WASM | --reference ROUTING_DIR | --reserves PAYMENT_DIR | --routes HISTORY INDEX_SHA256]" >&2
+  echo "usage: $0 --fetch | --build-only | OUT [--wasm WASM | --reference ROUTING_DIR | --reserves PAYMENT_DIR | --routes HISTORY INDEX_SHA256]" >&2
   exit 2
 fi
 work=$(mktemp -d)
@@ -22,7 +22,7 @@ sdk, work = map(Path, sys.argv[1:3])
 manifest = (sdk / "SHA256SUMS").read_bytes()
 if hashlib.sha256(manifest).hexdigest() != "c890867186550d75204867397b347033a115086970f6d960035c6e4883e252ff":
     raise SystemExit("Unexpected SDK manifest")
-build_guest = sys.argv[3] != "--fetch" and sys.argv[4] == "1"
+build_guest = sys.argv[3] not in ("--fetch", "--build-only") and sys.argv[4] == "1"
 for line in manifest.decode().splitlines():
     digest, name = line.split("  ", 1)
     if name.startswith("host/"):
@@ -47,6 +47,14 @@ host_cargo() {
 }
 if [[ $1 == --fetch ]]; then
   host_cargo fetch --locked --target x86_64-unknown-linux-gnu --manifest-path "$manifest"
+  exit
+fi
+target="${AVM_OPEN_TARGET_DIR:-$here/../target/avm-open}"
+build_stand() {
+  host_cargo build --locked --offline --manifest-path "$manifest" --target-dir "$target"
+}
+if [[ $1 == --build-only && $# == 1 ]]; then
+  build_stand
   exit
 fi
 mkdir -- "$1"
@@ -83,8 +91,7 @@ case ${2:-} in
     cp "$guest/examples/routing/target/avm/contract.wasm" "$out/"
     ;;
 esac
-target="${AVM_OPEN_TARGET_DIR:-$here/../target/avm-open}"
-host_cargo build --locked --offline --manifest-path "$manifest" --target-dir "$target"
+build_stand
 if [[ ${2:-} == --routes ]]; then
   "$target/debug/rattle-avm-stand" routes < "$out/source.json" > "$out/routes.json"
   "$target/debug/rattle-avm-stand" routes < "$out/source.json" > "$work/repeated.json"

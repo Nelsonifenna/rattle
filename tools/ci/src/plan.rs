@@ -257,6 +257,28 @@ fn reuse_only_matching_push_jobs() {
     }
 }
 
+fn contract_steps(nodes: Option<&Set<String>>) -> Vec<&'static str> {
+    // All contract changes retain the inexpensive matrix check, including
+    // references to affected scripts and selectors that may have disappeared.
+    let mut steps = vec!["evidence"];
+    for step in [
+        "rust",
+        "package",
+        "inspection",
+        "schedules",
+        "metered",
+        "deliveries",
+        "shellnet",
+        "limits",
+        "probes",
+    ] {
+        if nodes.is_none_or(|n| n.contains(&format!("contracts_{step}"))) {
+            steps.push(step);
+        }
+    }
+    steps
+}
+
 pub fn affected(args: &[String]) -> Result<()> {
     let event = env::var("GITHUB_EVENT_NAME").unwrap_or_default();
     let pair = match args {
@@ -298,6 +320,14 @@ pub fn affected(args: &[String]) -> Result<()> {
             active.push(job)
         }
         report("GITHUB_OUTPUT", &format!("{job}={enabled}"))?;
+    }
+    if active.contains(&"contracts") {
+        let steps = contract_steps(nodes.as_ref());
+        report("GITHUB_OUTPUT", &format!("contract_steps={steps:?}"))?;
+        report(
+            "GITHUB_STEP_SUMMARY",
+            &format!("Contract checks: {}", steps.join(", ")),
+        )?;
     }
     let suites: Vec<_> = SUITES
         .split_whitespace()
@@ -354,6 +384,8 @@ pub fn verify() -> Result<()> {
         ("tools/tolk/tests/acceptance.ts", "acceptance unit"),
         ("tools/contract-upgrade/entry", "callers"),
         ("tools/contracts/Cargo.toml", "contracts"),
+        (".github/scripts/avm-sdk.sh", "contracts lint"),
+        ("tools/contracts/acceptance/avm-metered.sh", "contracts"),
         ("spec/tolk.spec.md", "unit"),
         ("spec/evm.spec.md", ""),
         ("spec/wasm.spec.md", ""),
@@ -397,6 +429,94 @@ pub fn verify() -> Result<()> {
         if actual != want {
             return Err(format!("{file}: {actual} != {want}").into());
         }
+    }
+    for (files, want) in [
+        ("inspect_avm.sh", "evidence inspection"),
+        (
+            "tools/contracts/src/avm_history/ledger.rs",
+            "evidence rust package",
+        ),
+        (
+            "tools/contracts/schemas/avm-history.json",
+            "evidence package inspection",
+        ),
+        ("audit.py", "evidence"),
+        ("matrix.json", "evidence"),
+        ("avm-metered.sh", "evidence metered"),
+        ("meter_check.py", "evidence metered"),
+        ("avm-routing.sh", "evidence deliveries"),
+        ("avm-open.sh", "evidence deliveries shellnet"),
+        ("schedules.py", "evidence schedules"),
+        ("avm_probe_test.py", "evidence probes"),
+        ("avm-probe.sh", "evidence shellnet"),
+        ("avm-limits.sh", "evidence limits"),
+        ("avm-start.bash", "evidence deliveries shellnet limits"),
+        (
+            "routing.py",
+            "evidence metered deliveries shellnet limits probes",
+        ),
+        ("probe_stand.py", "evidence shellnet limits probes"),
+        (
+            "avm-metered.sh avm-routing.sh",
+            "evidence metered deliveries",
+        ),
+        (
+            "schedules.py meter_vectors.py",
+            "evidence schedules metered",
+        ),
+        (
+            "tools/contracts/src/main.rs",
+            "evidence rust package metered deliveries",
+        ),
+        (
+            "tools/contracts/adapters/acki/metered/src/price.rs",
+            "evidence rust package metered deliveries",
+        ),
+        (
+            "tools/contracts/adapters/acki/metered/src/lib.rs",
+            "evidence metered",
+        ),
+        (
+            "tools/contracts/adapters/acki/probe/Cargo.lock",
+            "evidence shellnet",
+        ),
+        (
+            "tools/contracts/adapters/acki/limits/src/lib.rs",
+            "evidence limits",
+        ),
+        (
+            "tools/contracts/adapters/acki/routing/avm-contract.toml",
+            "evidence deliveries",
+        ),
+        ("tools/contracts/packaging/smoke.sh", "evidence package"),
+        ("tools/contracts/tests/domain.rs", "evidence rust"),
+        (
+            ".github/scripts/avm-sdk.sh",
+            "evidence metered deliveries shellnet limits",
+        ),
+    ] {
+        let paths: Vec<_> = files
+            .split_whitespace()
+            .map(|name| {
+                if name.contains('/') {
+                    name.to_owned()
+                } else {
+                    format!("tools/contracts/acceptance/{name}")
+                }
+            })
+            .collect();
+        let nodes = graph(paths.iter().map(String::as_str))?;
+        let steps = contract_steps(Some(&nodes)).join(" ");
+        if !nodes.contains("check_contracts") || steps != want {
+            return Err(format!("{files}: {steps} != {want}").into());
+        }
+    }
+    let mixed = graph([
+        "tools/contracts/acceptance/avm-metered.sh",
+        "tools/contracts/acceptance/unknown.py",
+    ])?;
+    if contract_steps(Some(&mixed)) != contract_steps(None) {
+        return Err("unclassified contract input must retain the full contract job".into());
     }
     let nodes = graph([
         "tools/wasm/tests/finite-proof.test.mjs",

@@ -42,6 +42,7 @@ jobs:
       antt: ${{ steps.select.outputs.antt }}
       installer: ${{ steps.select.outputs.installer }}
       contracts: ${{ steps.select.outputs.contracts }}
+      contract_steps: ${{ steps.select.outputs.contract_steps }}
       callers: ${{ steps.select.outputs.callers }}
       unit: ${{ steps.select.outputs.unit }}
       acceptance: ${{ steps.select.outputs.acceptance }}
@@ -154,6 +155,11 @@ jobs:
     if: needs.changes.outputs.contracts == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      PLAN: ${{ needs.changes.outputs.contract_steps }}
+    defaults:
+      run:
+        working-directory: tools/contracts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -161,52 +167,103 @@ jobs:
           sparse-checkout: |
             tools/contracts
             .github/scripts
-      - name: Check contract evidence and replay
-        working-directory: tools/contracts
+      - name: Check contract evidence links
+        run: python3 acceptance/audit.py
+      - name: Check Rust contracts
+        if: contains(fromJSON(env.PLAN), 'rust')
         run: |
           cargo fmt --check
           cargo test --locked
           cargo clippy --locked --all-targets -- -D warnings
-          python3 acceptance/audit.py
+      - name: Check inspection scripts and schema offline
+        if: contains(fromJSON(env.PLAN), 'inspection')
+        run: |
+          bash -n acceptance/inspect_avm.sh
+          shellcheck -S warning acceptance/inspect_avm.sh
+          python3 -m py_compile acceptance/inspect_balances.py acceptance/inspect_retention.py
+          jq -e 'type == "object"' schemas/avm-history.json >/dev/null
+      - name: Check schedule enumeration and interruption
+        if: contains(fromJSON(env.PLAN), 'schedules')
+        run: |
           python3 acceptance/schedules.py
           python3 -B acceptance/interruption.py
-          cargo build --locked
-          packaging/smoke.sh
           status=0
           python3 acceptance/schedules.py --max-schedules 2 > partial.json || status=$?
           test "$status" = 5
           jq -e '(.explored | length) == 2 and (.omitted | length) == 13' partial.json
-
-      - name: Replay metered settlement on both AVM hosts
-        if: hashFiles('tools/contracts/adapters/acki/metered/**', 'tools/contracts/acceptance/avm-metered.sh', 'tools/contracts/src/metered.rs') != ''
-        working-directory: tools/contracts
+      - name: Build the contract driver and packaging tools
+        if: >-
+          contains(fromJSON(env.PLAN), 'package') ||
+          contains(fromJSON(env.PLAN), 'metered') ||
+          contains(fromJSON(env.PLAN), 'deliveries')
         run: |
-          export SDK_SOURCE="$RUNNER_TEMP/sdk-077" SDK_074="$RUNNER_TEMP/sdk-074"
-          bash ../../.github/scripts/avm-sdk.sh 0.7.7 "$SDK_SOURCE"
-          bash ../../.github/scripts/avm-sdk.sh 0.7.4 "$SDK_074"
-          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+          if jq -e 'index("package") != null' <<< "$PLAN" >/dev/null; then
+            cargo build --locked
+          else
+            cargo build --locked --bin rattle-contract
+          fi
+      - name: Check installed contract packages
+        if: contains(fromJSON(env.PLAN), 'package')
+        run: |
+          packaging/smoke.sh
+      - name: Install Python dependencies for selected AVM checks
+        if: >-
+          contains(fromJSON(env.PLAN), 'metered') ||
+          contains(fromJSON(env.PLAN), 'deliveries') ||
+          contains(fromJSON(env.PLAN), 'shellnet') ||
+          contains(fromJSON(env.PLAN), 'limits') ||
+          contains(fromJSON(env.PLAN), 'probes')
+        run: |
           python3 -m venv "$RUNNER_TEMP/meter-env"
-          export PATH="$RUNNER_TEMP/meter-env/bin:$PATH"
-          python3 -m pip install blake3==1.0.8
+          "$RUNNER_TEMP/meter-env/bin/python3" -m pip install blake3==1.0.8
+          echo "$RUNNER_TEMP/meter-env/bin" >> "$GITHUB_PATH"
+      - name: Check the local probe controls
+        if: contains(fromJSON(env.PLAN), 'probes')
+        run: |
+          python3 -B acceptance/shellnet_opening_test.py
+          python3 -B acceptance/avm_probe_test.py
+      - name: Prepare the shared AVM SDK and guest target
+        if: >-
+          contains(fromJSON(env.PLAN), 'metered') ||
+          contains(fromJSON(env.PLAN), 'deliveries') ||
+          contains(fromJSON(env.PLAN), 'shellnet') ||
+          contains(fromJSON(env.PLAN), 'limits')
+        run: |
+          bash ../../.github/scripts/avm-sdk.sh 0.7.7 "$RUNNER_TEMP/sdk-077"
+          echo "SDK_SOURCE=$RUNNER_TEMP/sdk-077" >> "$GITHUB_ENV"
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+      - name: Replay metered settlement on both AVM hosts
+        if: contains(fromJSON(env.PLAN), 'metered')
+        run: |
+          bash -n acceptance/avm-metered.sh
+          shellcheck -S warning acceptance/avm-metered.sh
+          export SDK_074="$RUNNER_TEMP/sdk-074"
+          bash ../../.github/scripts/avm-sdk.sh 0.7.4 "$SDK_074"
           stand="$RUNNER_TEMP/meter-stand"
           acceptance/avm-metered.sh "$stand"
           python3 -B acceptance/meter_check.py "$stand" | cmp - "$stand/settlement.json"
-
-      - name: Check AVM deliveries, refunds and the Shellnet probe offline
-        working-directory: tools/contracts
+      - name: Prepare the local AVM router
+        if: contains(fromJSON(env.PLAN), 'deliveries') || contains(fromJSON(env.PLAN), 'shellnet')
         run: |
-          export SDK_SOURCE="$RUNNER_TEMP/sdk-077" PATH="$RUNNER_TEMP/meter-env/bin:$PATH"
-          python3 -B acceptance/shellnet_opening_test.py
-          python3 -B acceptance/avm_probe_test.py
           rustup toolchain install 1.98.0 --profile minimal --no-self-update
           acceptance/avm-open.sh --fetch
+      - name: Check deliveries and refunds
+        if: contains(fromJSON(env.PLAN), 'deliveries')
+        run: |
           route="$RUNNER_TEMP/sdk-deliveries"
           router="$RUNNER_TEMP/avm-router"
-          stand="$PWD/target/avm-open/debug/rattle-avm-stand"
-          probe="$RUNNER_TEMP/sdk-probe"
           acceptance/avm-routing.sh "$route"
           acceptance/avm-open.sh "$router" --reference "$route"
           python3 -B acceptance/avm_settlement.py --sdk-run "$route" --router-run "$router" --out "$RUNNER_TEMP/settlement"
+      - name: Build the router when delivery checks are out of scope
+        if: contains(fromJSON(env.PLAN), 'shellnet') && !contains(fromJSON(env.PLAN), 'deliveries')
+        run: |
+          acceptance/avm-open.sh --build-only
+      - name: Compare offline Shellnet payments and boundaries
+        if: contains(fromJSON(env.PLAN), 'shellnet')
+        run: |
+          stand="$PWD/target/avm-open/debug/rattle-avm-stand"
+          probe="$RUNNER_TEMP/sdk-probe"
           acceptance/avm-probe.sh "$probe"
           python3 -B acceptance/avm_probe.py --wasm "$probe/contract.wasm" > "$probe/payments.json"
           echo "8faa94ba9f435049b6fa5f55c1335b5878a66e3aeaf63aec72e3b9fc338ad3d4  $probe/payments.json" | sha256sum --check
@@ -216,6 +273,9 @@ jobs:
           python3 -B acceptance/avm_probe.py --wasm "$boundary/contract.wasm" --plan acceptance/shellnet-boundaries.json > "$boundary/payments.json"
           echo "3c592028c8550f94ecee5e69eb5894932bd6afdee33e328d99782212b9a694fc  $boundary/payments.json" | sha256sum --check
           python3 -B acceptance/probe_compare.py --sdk-run "$boundary" --stand "$stand" --plan acceptance/shellnet-boundaries.json
+      - name: Check AVM limits
+        if: contains(fromJSON(env.PLAN), 'limits')
+        run: |
           acceptance/avm-limits.sh "$RUNNER_TEMP/sdk-limits"
 
   caller-contracts:

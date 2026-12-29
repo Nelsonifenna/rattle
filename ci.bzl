@@ -15,6 +15,7 @@ _FILES = {
     "contract": [
         "spec/wasm-contracts.spec.md",
     ],
+    "sdk": [".github/scripts/avm-sdk.sh"],
     "install": [
         "docs/install",
     ],
@@ -94,6 +95,16 @@ _FILES = {
 }
 
 _COMPONENTS = {
+    # Keep one GitHub job for PR reuse. Each step follows its own inputs.
+    "contracts_rust": ["contract", "contract_driver", "history", "rust_tests"],
+    "contracts_package": ["contract", "contract_driver", "history", "history_schema", "packaging"],
+    "contracts_inspection": ["contract", "inspection", "history_schema"],
+    "contracts_schedules": ["contract", "schedules"],
+    "contracts_metered": ["contract", "contract_driver", "sdk", "metered", "routing_helpers"],
+    "contracts_deliveries": ["contract", "contract_driver", "sdk", "avm_start", "peers", "routing_helpers", "router", "deliveries"],
+    "contracts_shellnet": ["contract", "sdk", "avm_start", "peers", "routing_helpers", "router", "probe_helpers", "shellnet"],
+    "contracts_limits": ["contract", "sdk", "avm_start", "routing_helpers", "probe_helpers", "avm_limits"],
+    "contracts_probes": ["contract", "routing_helpers", "probe_helpers", "probe_tests"],
     "compiler": ["antt_source", "native"],
     "models": ["compiler", "tolk", "runner", "package"],
     "tolk": ["shared", "runtime", "tolk_ci"],
@@ -102,14 +113,14 @@ _COMPONENTS = {
 }
 
 _CHECKS = {
-    "lint": ["kernels", "workflow", "release", "runner", "wasm_ci", "ci"],
+    "lint": ["sdk", "kernels", "workflow", "release", "runner", "wasm_ci", "ci"],
     "python": ["scripts", "release", "ci"],
     "helpers": ["auxiliary"],
     "java": ["demo"],
     "bootstrap": ["compiler"],
     "antt": ["antt_source"],
     "installer": ["install", "release", "notes", "wasm_fixture", "wasm_ci", "archive"],
-    "contracts": ["contract"],
+    "contracts": ["audit"] + [name for name in _COMPONENTS if name.startswith("contracts_")],
     "callers": ["install", "caller"],
     "unit": ["tolk", "unit_test", "settlement", "limits"],
     "acceptance": ["models", "limits"],

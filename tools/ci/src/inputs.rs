@@ -104,6 +104,60 @@ pub fn labels(p: &str) -> Option<&'static [&'static str]> {
         | "docs/social/preview.svg" => &[],
         _ if !p.contains('/') && p.ends_with(".md") => &[],
         _ if under("tools/tvm/") || under("tvm-model/") => &["machine"],
+        "tools/contracts/Cargo.toml"
+        | "tools/contracts/Cargo.lock"
+        | "tools/contracts/adapters/acki/metered/src/price.rs" => &["contract_driver"],
+        "tools/contracts/src/avm_history.rs" => &["history"],
+        _ if under("tools/contracts/src/avm_history/") && p.ends_with(".rs") => &["history"],
+        "tools/contracts/schemas/avm-history.json" => &["history_schema"],
+        _ if under("tools/contracts/src/") && p.ends_with(".rs") => &["contract_driver"],
+        _ if under("tools/contracts/adapters/acki/") => {
+            // The AVM scripts copy only these guest inputs. price.rs is shared
+            // with the Rust driver and handled above.
+            match p["tools/contracts/adapters/acki/".len()..].split_once('/') {
+                Some((guest, "Cargo.toml" | "Cargo.lock" | "avm-contract.toml" | "src/lib.rs")) => {
+                    match guest {
+                        "metered" => &["metered"],
+                        "routing" => &["deliveries"],
+                        "probe" => &["shellnet"],
+                        "limits" => &["avm_limits"],
+                        _ => &["contract"],
+                    }
+                }
+                _ => &["contract"],
+            }
+        }
+        "tools/contracts/packaging/smoke.sh" | "tools/contracts/packaging/bundle.py" => {
+            &["packaging"]
+        }
+        _ if under("tools/contracts/tests/") && p.ends_with(".rs") => &["rust_tests"],
+        _ if under("tools/contracts/acceptance/") => {
+            match &p["tools/contracts/acceptance/".len()..] {
+                "inspect_avm.sh" | "inspect_balances.py" | "inspect_retention.py" => {
+                    &["inspection"]
+                }
+                "audit.py" | "matrix.json" => &["audit"],
+                "schedules.py" | "schedule-fixture.json" | "interruption.py" => &["schedules"],
+                "avm-metered.sh" | "meter.py" | "meter_check.py" | "meter_stand.py"
+                | "meter_vectors.py" => &["metered"],
+                "routing.py" => &["routing_helpers"],
+                "avm-start.bash" | "avm-remote.bash" => &["avm_start"],
+                "avm-peers.bash" => &["peers"],
+                "avm-routing.sh" | "avm_settlement.py" => &["deliveries"],
+                "avm-open.sh" => &["router"],
+                "avm-probe.sh"
+                | "probe_compare.py"
+                | "shellnet-probe.json"
+                | "shellnet-boundaries.json" => &["shellnet"],
+                "avm_probe.py" | "probe_stand.py" => &["probe_helpers"],
+                "partition_candidates.py" => &["probe_tests", "shellnet"],
+                "avm_probe_test.py" | "shellnet_opening_test.py" | "shellnet_probe.py" => {
+                    &["probe_tests"]
+                }
+                "avm-limits.sh" | "probe_limits.py" => &["avm_limits"],
+                _ => &["contract"],
+            }
+        }
         _ if under("tools/contracts/") || under("skills/rattle-contract/") => &["contract"],
         _ if under("tools/contract-upgrade/") => &["caller"],
         _ if under("tools/wasm/tests/counter/") || under("tools/wasm/vendor/diagnostic/") => {
