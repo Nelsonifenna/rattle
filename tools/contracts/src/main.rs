@@ -59,8 +59,14 @@ enum Command {
     Replay(compare::Replay),
     Reexecute(compare::Reexecute),
 
-    /// Inventory a prebuilt module or a decoded Acki Nacki account payload
-    Inspect(Inspect),
+    /// Inspect a local module or account, or follow AVM messages
+    #[command(subcommand_negates_reqs = true, args_conflicts_with_subcommands = true)]
+    Inspect {
+        #[command(subcommand)]
+        command: Option<Inspection>,
+        #[command(flatten)]
+        inventory: Option<Inspect>,
+    },
     /// Check saved observations without invoking a guest or node
     Audit {
         #[arg(value_enum)]
@@ -104,7 +110,14 @@ enum Target {
     Acki,
 }
 
+#[derive(Subcommand)]
+enum Inspection {
+    /// Follow messages in a bounded AVM block window
+    Avm(Box<avm_history::inspect::Args>),
+}
+
 #[derive(clap::Args)]
+#[group(id = "InventoryArgs")]
 struct Inspect {
     #[arg(long, value_enum)]
     target: Target,
@@ -221,7 +234,12 @@ fn dispatch(command: Command) -> Result<Value> {
         Command::Replay(args) => compare::replay(args),
         Command::Reexecute(args) => compare::reexecute(args),
 
-        Command::Inspect(args) => Ok(inventory_report(args)),
+        Command::Inspect { command, inventory } => match command {
+            Some(Inspection::Avm(args)) => avm_history::inspect::run(*args),
+            None => Ok(inventory_report(
+                inventory.ok_or_else(|| invalid("Expected --target or avm"))?,
+            )),
+        },
         Command::Near(command) => near_runtime::run(command),
         Command::Audit {
             kind: Audit::AvmEvents,
@@ -331,6 +349,18 @@ fn main() -> ExitCode {
         report["schema"] = json!("wc/result/1");
     }
     println!("{report:#}");
+    if report["schema"] == "wc/avm-inspection/1" {
+        let count = |v: &Value| v.as_array().map_or(0, Vec::len);
+        eprintln!(
+            "{} blocks · {} messages · {} cross-thread candidates · {} graph/window gaps · {} unresolved ledger entries · settlement unknown · exit {exit}",
+            report["coverage"]["blocks"],
+            count(&report["graph"]["messageIds"]),
+            count(&report["routing"]["candidates"]),
+            count(&report["gaps"]),
+            count(&report["economics"]["unresolved"])
+        );
+        return ExitCode::from(exit);
+    }
     let status = report["error"]["code"]
         .as_str()
         .or_else(|| report["operation"].as_str())

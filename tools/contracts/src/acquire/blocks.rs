@@ -69,7 +69,14 @@ fn check(edge: &Value, before: &str, end: u32) -> Result<String> {
 impl Reader<'_> {
     pub(super) fn window(&mut self, meta: &Value) -> Result<Value> {
         let w = &meta["blockWindow"];
-        let count = bound(w, "count")? as usize;
+        // A capture promises an exact count. Inspection records a limit so
+        // replay can validate the original queries even on a short final page.
+        let key = if w.get("limit").is_some() {
+            "limit"
+        } else {
+            "count"
+        };
+        let count = bound(w, key)? as usize;
         let end = bound(w, "before")?;
         if count > LIMIT
             || meta["target"] != "acki-avm-v2"
@@ -78,7 +85,7 @@ impl Reader<'_> {
             || !meta["account"].is_null()
             || meta.get("events").is_some()
             || meta.get("eventBlocks").is_some()
-            || *w != json!({"count":count,"before":end})
+            || *w != json!({(key):count,"before":end})
         {
             return Err(invalid(
                 "Expected 1–256 AVM blocks without an account or event query",
@@ -99,11 +106,14 @@ impl Reader<'_> {
                 .as_array()
                 .ok_or_else(|| incomplete("Missing block page"))?;
             if response.get("errors").is_some()
-                || edges.is_empty()
                 || edges.len() > n
                 || !info["hasPreviousPage"].is_boolean()
-                || info["startCursor"] != edges[0]["cursor"]
-                || (ids.len() + edges.len() < count && info["hasPreviousPage"] != true)
+                || (edges.is_empty()
+                    && (info["hasPreviousPage"] != false
+                        || info.get("startCursor") != Some(&Value::Null)))
+                || edges
+                    .first()
+                    .is_some_and(|edge| info["startCursor"] != edge["cursor"])
             {
                 return Err(incomplete("Truncated or inconsistent AVM block page"));
             }
@@ -118,13 +128,25 @@ impl Reader<'_> {
                 }
                 ids.push(id.to_owned());
             }
+            // Validate every returned edge before distinguishing exhaustion
+            // from malformed data. Never accept a short capture as complete.
+            if ids.len() < count && info["hasPreviousPage"] == false {
+                if key == "limit" && !ids.is_empty() {
+                    break;
+                }
+                return Err(crate::Problem(
+                    5,
+                    "AVM_HISTORY_EXHAUSTED",
+                    "Provider history ends before the requested block count".into(),
+                ));
+            }
         }
         ids.reverse();
         Ok(json!({
             "schema":"wc/avm-window/1","anchor":"block-window","target":meta["target"],
             "network":meta["network"],"genesis":genesis,"genesisTrust":"configured",
             "endpoint":meta["endpoint"],"observedAt":meta["observedAt"],
-            "projectLockSha256":meta["projectLockSha256"], "window":w, "blocks":ids,
+            "projectLockSha256":meta["projectLockSha256"], "window":{"count":ids.len(),"before":end}, "blocks":ids,
             "pages":self.calls,"adapter":"block-manager/graphql","historicalEligible":false,
             "trust":{"source":"provider","inclusion":"unchecked","finality":"unchecked",
                 "chainOrder":"provider","completeHistory":false}
@@ -209,6 +231,54 @@ mod tests {
         let (_, mut raw) = collect(&meta, Some(&files)).unwrap();
         raw.insert("rpc/001.request.json".into(), b"{}".to_vec());
         assert!(reconstruct(&raw).is_err());
+    }
+
+    #[test]
+    fn a_short_window_replays_only_for_a_limit() {
+        let (mut meta, mut files) = captured();
+        let name = "rpc/000.response.json";
+        let mut res: Value = serde_json::from_slice(&files[name]).unwrap();
+        res["data"]["blockchain"]["blocks"]["pageInfo"]["hasPreviousPage"] = json!(false);
+        files.insert(name.into(), json_bytes(&res));
+        assert_eq!(
+            collect(&meta, Some(&files)).unwrap_err().1,
+            "AVM_HISTORY_EXHAUSTED"
+        );
+        meta["blockWindow"] = json!({"limit":3,"before":20});
+        let (snapshot, raw) = collect(&meta, Some(&files)).unwrap();
+        assert_eq!(snapshot["window"]["count"], 2);
+        assert_eq!(reconstruct(&raw).unwrap(), snapshot);
+        res["data"]["blockchain"]["blocks"]["edges"][0]["node"]["data"] = json!("*");
+        files.insert(name.into(), json_bytes(&res));
+        assert_eq!(collect(&meta, Some(&files)).unwrap_err().1, "INVALID_INPUT");
+    }
+
+    #[test]
+    fn only_a_valid_short_last_page_signals_exhaustion() {
+        let (meta, mut files) = captured();
+        let name = "rpc/000.response.json";
+        let mut res: Value = serde_json::from_slice(&files[name]).unwrap();
+        let page = &mut res["data"]["blockchain"]["blocks"];
+        page["pageInfo"]["hasPreviousPage"] = json!(false);
+        for (empty, damaged, expected) in [
+            (false, false, "AVM_HISTORY_EXHAUSTED"),
+            (false, true, "INVALID_INPUT"),
+            (true, false, "AVM_HISTORY_EXHAUSTED"),
+            (true, true, "INVALID_INPUT"),
+        ] {
+            let mut input = res.clone();
+            let block = &mut input["data"]["blockchain"]["blocks"];
+            if empty {
+                block["edges"] = json!([]);
+                if !damaged {
+                    block["pageInfo"]["startCursor"] = Value::Null;
+                }
+            } else if damaged {
+                block["edges"][0]["node"]["data"] = json!("*");
+            }
+            files.insert(name.into(), json_bytes(&input));
+            assert_eq!(collect(&meta, Some(&files)).unwrap_err().1, expected);
+        }
     }
 
     #[test]

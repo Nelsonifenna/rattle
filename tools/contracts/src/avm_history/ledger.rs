@@ -192,6 +192,15 @@ fn transfers(
 }
 
 pub(super) fn analyze(history: &Value) -> Result<Value> {
+    scoped(history, None)
+}
+
+// Inspection selects the accounts that actually executed in each block.
+// Keep all their block activity when reconciling, including unrelated calls.
+pub(super) fn scoped(
+    history: &Value,
+    scope: Option<&BTreeMap<&str, BTreeSet<&str>>>,
+) -> Result<Value> {
     let participants = array(&history["source"], "receivers")?;
     let (mut groups, mut balances, mut gaps) = (vec![], vec![], vec![]);
     let mut paired = vec![];
@@ -242,6 +251,12 @@ pub(super) fn analyze(history: &Value) -> Result<Value> {
             } else {
                 account.other_inputs += 1;
             }
+        }
+        if let Some(scope) = scope {
+            let Some(selected) = scope.get(id) else {
+                continue;
+            };
+            actors = selected.clone();
         }
         transfers(queue, &actors, &mut accounts)?;
         let mut checked = BTreeSet::new();

@@ -3,7 +3,7 @@
   "title": "WC/1 offline AVM history request and result",
   "oneOf": [
     {"$ref": "#/$defs/request"}, {"$ref": "#/$defs/report"},
-    {"$ref": "#/$defs/routeAudit"}, {"$ref": "#/$defs/payments"}
+    {"$ref": "#/$defs/inspection"}, {"$ref": "#/$defs/routeAudit"}, {"$ref": "#/$defs/payments"}
   ],
   "$defs": {
     "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
@@ -139,12 +139,92 @@
         "runnerSha256": {"$ref": "#/$defs/hash"}
       }
     },
+    "selection": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "id", "from", "to", "findSplits"],
+      "properties": {
+        "kind": {"enum": ["account", "message", "dapp"]}, "id": {"type": "string"},
+        "from": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/u32"}]},
+        "to": {"$ref": "#/$defs/u32", "minimum": 1}, "findSplits": {"type": "boolean"}
+      },
+      "if": {"properties": {"kind": {"const": "account"}}},
+      "then": {"properties": {"id": {"$ref": "#/$defs/address"}}},
+      "else": {"properties": {"id": {"$ref": "#/$defs/hash"}}},
+      "allOf": [{"if": {"properties": {"findSplits": {"const": true}}},
+        "then": {"properties": {"kind": {"const": "dapp"}}}}]
+    },
+    "inspection": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "operation", "target", "selection", "network", "genesis", "endpoint", "parser",
+        "historySha256", "genesisTrust", "anchor", "finality", "settlement", "historicalEligible", "runtimeAdmission",
+        "implementationEquivalence", "coverage", "graph", "economics", "routing", "gaps", "exit"],
+      "properties": {
+        "schema": {"const": "wc/avm-inspection/1"}, "operation": {"enum": ["inspect", "audit"]},
+        "target": {"const": "acki-avm-v2"}, "selection": {"$ref": "#/$defs/selection"},
+        "network": {"type": "string"}, "genesis": {"type": "string"}, "endpoint": {"type": "string"},
+        "parser": {"$ref": "#/$defs/parser"}, "historySha256": {"$ref": "#/$defs/hash"},
+        "indexSha256": {"$ref": "#/$defs/hash"}, "genesisTrust": {"const": "configured"},
+        "anchor": {"const": "unverified"}, "finality": {"const": "unverified"}, "settlement": {"const": "unknown"},
+        "historicalEligible": {"const": false}, "runtimeAdmission": {"const": "not-run"},
+        "implementationEquivalence": {"const": "not-proved"},
+        "coverage": {
+          "type": "object", "additionalProperties": false,
+          "required": ["captures", "blocks", "oldestCaptured", "completeHistory"],
+          "properties": {"captures": {"$ref": "#/$defs/count", "minimum": 1, "maximum": 16},
+            "blocks": {"$ref": "#/$defs/count"}, "oldestCaptured": {"$ref": "#/$defs/u32"}, "completeHistory": {"const": false}}
+        },
+        "graph": {
+          "type": "object", "additionalProperties": false, "required": ["messageIds", "calls", "observations", "edges"],
+          "properties": {
+            "messageIds": {"$ref": "#/$defs/hashes"}, "calls": {"$ref": "#/$defs/links/properties/calls"},
+            "observations": {"type": "array", "items": {
+              "type": "object", "required": ["block", "time", "message"],
+              "properties": {"block": {"$ref": "#/$defs/hash"}, "time": {"$ref": "#/$defs/u32"},
+                "message": {"type": "object", "required": ["messageId", "destination", "location"]}}
+            }},
+            "edges": {"type": "array", "items": {
+              "type": "object", "required": ["from", "to", "kind"],
+              "properties": {"from": {"$ref": "#/$defs/hash"}, "to": {"$ref": "#/$defs/hash"},
+                "kind": {"enum": ["callback", "execution-position", "isolated-input"]}}
+            }}
+          }
+        },
+        "economics": {
+          "type": "object", "additionalProperties": false,
+          "required": ["calls", "balanceCurrencyId", "balanceScope", "balances", "unresolved"],
+          "properties": {"balanceCurrencyId": {"const": 2}, "balanceScope": {"const": "whole-account-block"},
+            "balances": {"$ref": "#/$defs/ledger/properties/balances"}, "unresolved": {"$ref": "#/$defs/gaps"},
+            "calls": {"type": "array", "items": {
+              "type": "object", "required": ["messageId", "sender", "receiver", "request", "callback", "perCallFee", "feePayer"],
+              "properties": {"messageId": {"$ref": "#/$defs/hash"}, "sender": {"$ref": "#/$defs/address"},
+                "receiver": {"$ref": "#/$defs/address"}, "perCallFee": {"const": "unknown"}, "feePayer": {"const": "unknown"}}
+            }}}
+        },
+        "routing": {
+          "type": "object", "additionalProperties": false,
+          "required": ["activePartition", "split", "sameThread", "candidates", "configuration"],
+          "properties": {
+            "activePartition": {"const": "unknown"}, "split": {"const": "unverified"}, "sameThread": {"$ref": "#/$defs/count"},
+            "candidates": {"$ref": "#/$defs/routeInputs/properties/cases", "items": {"properties": {"differentProviderThreads": {"const": true}}}},
+            "configuration": {"type": "object", "required": ["sdkConfigHash", "observed", "individualParameters"],
+              "properties": {"sdkConfigHash": {"$ref": "#/$defs/hash"}, "individualParameters": {"const": "unknown"},
+                "observed": {"type": "array", "items": {"type": "object", "required": ["hash", "blocks", "matchesSdk"],
+                  "properties": {"hash": {"$ref": "#/$defs/hash"}, "blocks": {"$ref": "#/$defs/count"}, "matchesSdk": {"type": "boolean"}}}}}}
+          }
+        },
+        "gaps": {"$ref": "#/$defs/gaps"}, "exit": {"enum": [0, 5]}
+      },
+      "if": {"properties": {"exit": {"const": 0}}},
+      "then": {"properties": {"gaps": {"maxItems": 0}}},
+      "else": {"properties": {"gaps": {"minItems": 1}}}
+    },
     "request": {
       "type": "object", "additionalProperties": false,
       "required": ["schema", "captures", "bases", "projectLockSha256", "systemMintersSha256",
         "parser", "requireCallback", "expectCallback", "requireSettlement"],
       "properties": {
         "schema": {"enum": ["wc/avm-history-request/1", "wc/avm-routes-request/1"]},
+        "inspection": {"$ref": "#/$defs/selection"},
         "captures": {"$ref": "#/$defs/hashes", "minItems": 1, "maxItems": 16},
         "eventSources": {"$ref": "#/$defs/hashes", "minItems": 1, "maxItems": 15},
         "requireEventLink": {"$ref": "#/$defs/hashes", "minItems": 1, "maxItems": 256},
@@ -156,7 +236,12 @@
         "expectCallback": {"$ref": "#/$defs/expectations"}
       },
       "dependentRequired": {"requireEventLink": ["eventSources"]},
-      "dependentSchemas": {"eventSources": {"properties": {"schema": {"const": "wc/avm-routes-request/1"}}}}
+      "dependentSchemas": {
+        "eventSources": {"properties": {"schema": {"const": "wc/avm-routes-request/1"}}},
+        "inspection": {"properties": {"schema": {"const": "wc/avm-routes-request/1"}, "bases": {"maxItems": 0},
+          "requireCallback": {"maxItems": 0}, "expectCallback": {"maxItems": 0}, "requireSettlement": {"const": false},
+          "projectLockSha256": {"type": "null"}, "eventSources": false, "paymentsSha256": false}}
+      }
     },
     "coverage": {
       "type": "object", "additionalProperties": false,

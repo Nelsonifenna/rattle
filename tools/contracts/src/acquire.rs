@@ -603,6 +603,10 @@ fn collect(meta: &Value, saved: Option<&Files>) -> Result<(Value, Files)> {
     Ok((result, r.files))
 }
 pub fn capture(a: Capture) -> Result<Value> {
+    capture_with(a, false)
+}
+
+fn capture_with(a: Capture, allow_short: bool) -> Result<Value> {
     let (reader, lock) = match (&a.project, a.target) {
         (Some(root), None) => {
             let lock = verify(root)?;
@@ -631,7 +635,11 @@ pub fn capture(a: Capture) -> Result<Value> {
         meta["projectLockSha256"] = json!(lock);
     }
     if let (Some(count), Some(before)) = (a.block_count, a.before) {
-        meta["blockWindow"] = json!({"count":count,"before":before});
+        meta["blockWindow"] = if allow_short {
+            json!({"limit":count,"before":before})
+        } else {
+            json!({"count":count,"before":before})
+        };
     }
     if let (Some(from), Some(to)) = (a.event_from, a.event_to) {
         meta["eventWindow"] = json!({"from":from,"to":to});
@@ -936,4 +944,34 @@ pub fn fork(args: Fork) -> Result<Value> {
     report["indexSha256"] = json!(evidence::write_bundle(&args.out, &payloads)?);
     report["bundle"] = json!(args.out);
     Ok(report)
+}
+
+pub(crate) fn avm_window(
+    endpoint: &str,
+    network: &str,
+    genesis: &str,
+    before: u32,
+    out: PathBuf,
+) -> Result<Value> {
+    capture_with(
+        Capture {
+            target: Some(Target::Acki),
+            project: None,
+            network: network.into(),
+            account: None,
+            endpoint: endpoint.into(),
+            block: None,
+            genesis: Some(genesis.into()),
+            prefix_base64: String::new(),
+            events: false,
+            event_blocks: false,
+            include_block: vec![],
+            event_from: None,
+            event_to: None,
+            block_count: Some(256),
+            before: Some(before),
+            out,
+        },
+        true,
+    )
 }

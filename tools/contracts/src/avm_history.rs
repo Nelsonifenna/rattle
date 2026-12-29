@@ -1,5 +1,6 @@
 //! Verify membership and trace observations across saved AVM captures. No live reads.
 mod event_links;
+pub(crate) mod inspect;
 mod journal;
 mod ledger;
 mod links;
@@ -151,6 +152,8 @@ impl ExpectedCallback {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Request {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inspection: Option<inspect::Selection>,
     schema: String,
     captures: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -170,6 +173,20 @@ struct Request {
 
 impl Request {
     fn check(&self) -> Result<()> {
+        if let Some(sel) = &self.inspection {
+            sel.validate()?;
+            if self.schema != ROUTES
+                || !self.bases.is_empty()
+                || self.project_lock_sha256.is_some()
+                || !self.event_sources.is_empty()
+                || !self.require_callback.is_empty()
+                || !self.expect_callback.is_empty()
+                || self.require_settlement
+                || self.payments_sha256.is_some()
+            {
+                return Err(invalid("Unexpected inspection options"));
+            }
+        }
         let mut ids = BTreeSet::new();
         if self.require_callback.len() + self.expect_callback.len() > 256
             || self
@@ -241,6 +258,10 @@ fn save(
 }
 
 pub fn run(args: History) -> Result<Value> {
+    run_with(args, None)
+}
+
+fn run_with(args: History, inspection: Option<inspect::Selection>) -> Result<Value> {
     let mut files = Files::new();
     let lock = match (args.project, args.target) {
         (Some(root), None) if project::target(&project::load(&root)?)? == Target::Acki => {
@@ -265,6 +286,7 @@ pub fn run(args: History) -> Result<Value> {
         None
     };
     let mut req = Request {
+        inspection,
         schema: if args.routes { ROUTES } else { REQUEST }.into(),
         captures: std::iter::once(args.index_sha256)
             .chain(args.peer.iter().skip(1).step_by(2).cloned())
@@ -464,6 +486,9 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
     }
     let history = parser.check(&staged)?;
     validate::validate(&staged, &history)?;
+    if let Some(sel) = &req.inspection {
+        return inspect::report(sel, &captures, history, &req.parser);
+    }
     build_report(req, &captures[0].facts, binding, history, payments.as_ref())
 }
 
@@ -627,6 +652,9 @@ pub fn audit(root: &Path, expected: &str, journal: Option<&Path>) -> Result<Valu
     report["operation"] = json!("audit");
     report["indexSha256"] = json!(expected);
     if let Some(path) = journal {
+        if req.inspection.is_some() {
+            return Err(invalid("Route journals require a routes report"));
+        }
         return journal::audit(&report, &input::read(path, input::BYTE_LIMIT)?);
     }
     Ok(report)
