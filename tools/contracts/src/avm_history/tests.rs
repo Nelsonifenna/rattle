@@ -846,3 +846,117 @@ fn a_consistent_index_cannot_replace_the_nested_capture_digest() {
         .unwrap();
     assert_eq!(error.2, "Nested capture index differs");
 }
+
+#[test]
+fn inspection_accepts_wide_overlap_only_between_neighbours() {
+    let capture = |before: u32, rows: &[(u8, u32)]| {
+        let edges = rows
+            .iter()
+            .map(|(id, time)| json!({"node":{"block_id":hash(*id),"gen_utime":time}}))
+            .collect::<Vec<_>>();
+        Snapshot {
+            digest: hash(1),
+            facts: json!({"anchor":"block-window","window":{"before":before}}),
+            files: Files::from([(
+                "rpc/000.response.json".into(),
+                json_bytes(&json!({"data":{"blockchain":{"blocks":{"edges":edges}}}})),
+            )]),
+        }
+    };
+    let sel = serde_json::from_value(
+        json!({"kind":"message","id":hash(5),"from":11,"to":15,"findSplits":false}),
+    )
+    .unwrap();
+    let run = |caps: &[Snapshot]| {
+        inspect::report(
+            &sel,
+            caps,
+            window(history(vec![call(), callback()])),
+            &Value::Null,
+        )
+    };
+    let primary = || capture(15, &[(8, 11), (9, 12), (10, 13)]);
+    for before in [12, 13, 14] {
+        let (r, _) = run(&[primary(), capture(before, &[(7, 10), (8, 11)])]).unwrap();
+        assert_eq!(r["exit"], 0);
+        assert_eq!(r["coverage"]["oldestCaptured"], 10);
+    }
+    assert!(run(&[primary(), capture(11, &[(7, 10)])]).is_err());
+    assert!(run(&[primary(), capture(13, &[(7, 10), (11, 11)])]).is_err());
+    assert!(run(&[primary(), capture(13, &[(8, 11)])]).is_err());
+    assert!(
+        run(&[
+            primary(),
+            capture(13, &[(7, 10), (8, 11)]),
+            capture(14, &[(6, 9), (10, 13)])
+        ])
+        .is_err()
+    );
+}
+
+#[test]
+fn inspect_window_selects_deliveries_but_never_certifies_a_partition() {
+    let mut h = window(across_blocks(&[(call(), 8, 9), (callback(), 9, 10)]));
+    h["sdkConfigHash"] = json!(hash(22));
+    let mut edges = vec![];
+    for (i, b) in h["blockAssertions"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        b["incoming"] = json!([]);
+        b["accountUpdates"] = json!([]);
+        b["economicsRecords"] = json!([]);
+        edges.push(json!({"node":{"block_id":b["blockId"],"gen_utime":10+i}}));
+    }
+    let captures = [Snapshot {
+        digest: hash(1),
+        facts: json!({"anchor":"block-window","window":{"before":13}}),
+        files: Files::from([(
+            "rpc/000.response.json".into(),
+            json_bytes(&json!({"data":{"blockchain":{"blocks":{"edges":edges}}}})),
+        )]),
+    }];
+    let mut sel: inspect::Selection = serde_json::from_value(
+        json!({"kind":"dapp","id":hash(1),"from":null,"to":13,"findSplits":true}),
+    )
+    .unwrap();
+    let run = |s: &inspect::Selection| {
+        inspect::report(s, &captures, h.clone(), &Value::Null)
+            .unwrap()
+            .0
+    };
+    let r = run(&sel);
+    assert_eq!(r["exit"], 0);
+    assert_eq!(r["routing"]["candidates"][0]["messageId"], hash(5));
+    assert_eq!(
+        r["routing"]["configuration"]["observed"][0]["matchesSdk"],
+        true
+    );
+    assert_eq!(r["routing"]["split"], "unverified");
+    assert_eq!(r["settlement"], "unknown");
+    sel = serde_json::from_value(
+        json!({"kind":"message","id":hash(6),"from":null,"to":13,"findSplits":false}),
+    )
+    .unwrap();
+    assert_eq!(run(&sel)["graph"]["messageIds"], json!([hash(5), hash(6)]));
+    for (from, to, code) in [
+        (9, 13, "WINDOW_START_UNCOVERED"),
+        (11, 13, "ORIGIN_UNOBSERVED"),
+        (11, 12, "DELIVERY_UNOBSERVED"),
+        (12, 13, "CALLBACK_CAUSE_UNOBSERVED"),
+    ] {
+        let sel = serde_json::from_value(
+            json!({"kind":"message","id":hash(6),"from":from,"to":to,"findSplits":false}),
+        )
+        .unwrap();
+        let r = run(&sel);
+        assert_eq!(r["exit"], 5);
+        assert!(
+            array(&r, "gaps").unwrap().iter().any(|g| g["code"] == code),
+            "{code} {}",
+            r["gaps"]
+        );
+    }
+}

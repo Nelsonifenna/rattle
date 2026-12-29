@@ -291,3 +291,58 @@ fn input_and_signature_budgets_are_enforced() {
     let report = dir.run(NEAR, &["--wasm", "guest"], 5);
     assert_eq!(report["error"]["code"], "TYPE_LIMIT");
 }
+
+#[test]
+fn avm_inspection_rejects_mixed_modes_before_reading() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_rattle-contract"))
+            .arg("inspect")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        vec![
+            "avm",
+            "--message",
+            "m",
+            "--account",
+            "a",
+            "--config",
+            "missing",
+        ],
+        vec![
+            "--target",
+            "acki-avm-v2",
+            "avm",
+            "--message",
+            "m",
+            "--config",
+            "missing",
+        ],
+        vec![
+            "avm",
+            "--account",
+            "a",
+            "--find-splits",
+            "--config",
+            "missing",
+        ],
+        vec!["avm", "--dapp", "a", "--snapshot", "missing"],
+        vec![
+            "avm",
+            "--dapp",
+            "a",
+            "--endpoint",
+            "invalid",
+            "--config",
+            "missing",
+        ],
+    ] {
+        assert_eq!(run(&args).status.code(), Some(2), "{args:?}");
+    }
+    let out = run(&["avm", "--message", "bad", "--endpoint", "invalid"]);
+    assert_eq!(out.status.code(), Some(2));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "INVALID_SELECTION");
+}
