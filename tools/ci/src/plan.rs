@@ -64,9 +64,18 @@ fn input_labels<'a>(p: &'a str, declared: &Set<String>) -> Result<Vec<&'a str>> 
     {
         return Ok(vec![p]);
     }
-    Ok(inputs::labels(p)
-        .ok_or_else(|| format!("unclassified input {p:?}"))?
-        .to_vec())
+    if let Some(labels) = inputs::labels(p) {
+        return Ok(labels.to_vec());
+    }
+    // Only fall back to prose after checking Bazel sources and module ownership.
+    if !declared.contains(p)
+        && p.starts_with("spec/")
+        && p.ends_with(".md")
+        && p.matches('/').count() == 1
+    {
+        return Ok(Vec::new());
+    }
+    Err(format!("unclassified input {p:?}").into())
 }
 fn graph<'a>(files: impl IntoIterator<Item = &'a str>) -> Result<Set<String>> {
     let files: Vec<_> = files
@@ -146,6 +155,23 @@ fn changes(a: &str, b: &str, changed: &[String]) -> Result<Set<String>> {
         nodes.extend(query(&Set::from(["workflow", input]))?);
     }
     Ok(nodes)
+}
+
+#[test]
+fn spec_proposals_defer_to_declared_inputs_and_module_owners() {
+    let path = "spec/evm.spec.md";
+    let none = Set::new();
+    assert!(input_labels(path, &none).unwrap().is_empty());
+    assert_eq!(
+        input_labels(path, &Set::from([path.into()])).unwrap(),
+        [path]
+    );
+    assert_eq!(
+        input_labels("spec/tolk.accounting.spec.md", &none).unwrap(),
+        ["runtime"]
+    );
+    assert!(input_labels("spec/evm.rs", &none).is_err());
+    assert!(input_labels("spec/new/fixture.md", &none).is_err());
 }
 
 #[test]
@@ -329,6 +355,11 @@ pub fn verify() -> Result<()> {
         ("tools/contract-upgrade/entry", "callers"),
         ("tools/contracts/Cargo.toml", "contracts"),
         ("spec/tolk.spec.md", "unit"),
+        ("spec/evm.spec.md", ""),
+        ("spec/wasm.spec.md", ""),
+        ("spec/k.spec.md", "tvm"),
+        ("spec/tvm.spec.md", "tvm"),
+        ("spec/wasm-contracts.spec.md", "contracts"),
         ("docs/install", "callers installer"),
         ("docs/index.html", ""),
         ("lighthouserc.js", "lint"),

@@ -101,8 +101,7 @@ pub fn labels(p: &str) -> Option<&'static [&'static str]> {
         | "docs/index.md"
         | "docs/rattle.svg"
         | "docs/llms.txt"
-        | "docs/social/preview.svg"
-        | "spec/wasm.spec.md" => &[],
+        | "docs/social/preview.svg" => &[],
         _ if !p.contains('/') && p.ends_with(".md") => &[],
         _ if under("tools/tvm/") || under("tvm-model/") => &["machine"],
         _ if under("tools/contracts/") || under("skills/rattle-contract/") => &["contract"],
