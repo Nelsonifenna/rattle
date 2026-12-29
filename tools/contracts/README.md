@@ -345,6 +345,7 @@ Keep the index digest separately for [offline audit](#replay-avm-history-offline
 | `graph.edges` | Each callback matches its request, execution positions apply within a block and `isolated-input` marks an inferred link |
 | `economics.calls` | Count each transfer once, even when both ends of a queue appear |
 | `economics.balances` | Check the sender at production and the receiver at delivery, SHELL totals cover the whole account block |
+| `economics.reconciliation` | With `--reconcile`, check each currency against both account images and follow each amount to a record or message |
 | `economics.unresolved` | Check missing images and unexplained changes, the fee and its payer remain unknown |
 | `routing.configuration` | Compare SDK and block hashes, a difference leaves the changed parameter unknown |
 | `routing.candidates` | Inspect same-DApp wire inputs delivered across different provider thread labels, the labels alone cannot establish a split or settlement |
@@ -360,6 +361,29 @@ Run the [read-only check](acceptance/inspect_avm.sh) against eight published cal
 ```sh
 bash acceptance/inspect_avm.sh rattle-contract "$minters" "$run/trial"
 ```
+
+### Reconcile AVM balances
+
+Add `--reconcile` to any [inspection](#inspect-avm-messages) or reuse its saved blocks
+
+```sh
+sender=$(jq -er .actors.sender.address acceptance/shellnet-boundaries.json)
+rattle-contract inspect avm --snapshot "$run/inspection/captures/000" \
+  --index-sha256 "$(jq -er '.captures[0]' "$run/inspection/request.json")" \
+  --system-minters "$minters" --from 1798445344 --account "$sender" --reconcile
+```
+
+For each selected account and block, the report includes SHELL and every currency in either balance image, economics records or transfers, including calls outside the graph
+
+`residual = before + credit + incoming − after − debit − outgoing`
+
+Count outgoing value at production and incoming value at delivery, including callback transfers. The reserve is a budget and burn is already recorded alongside the debit
+
+A missing currency in a known image counts as zero with `beforePresent` or `afterPresent` set to false. A missing image leaves the amount, presence and residual null
+
+Exit 5 keeps the report with `UNEXPLAINED_BALANCE` for each nonzero residual or `ACCOUNT_IMAGE_UNAVAILABLE` once per incomplete account block
+
+A zero residual establishes arithmetic agreement only. Fee attribution, settlement and the active partition remain open
 
 ### Replay AVM routes
 
