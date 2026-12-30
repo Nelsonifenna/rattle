@@ -802,5 +802,7 @@ Prepared ledger rows are caller-verified facts. The caller must establish
 execution, asset and unit, and the input cell (sender, recipient and message
 hash) for each row, or supply them on the linked transaction so the ledger
 checks them; an aborted linked transaction returns no settlement unless the caller explicitly overrides it. A sent but undelivered message produces no confirmed settlement, and the obligation stays open until a delivery link exists. A settlement
-derived from a delivery link is native TON in nanotons only — other assets
-need independent evidence.
+derived from a delivery link is native TON in nanotons only, other assets need
+independent evidence. Call or notification evidence never becomes a receipt
+by sitting in an executed transaction, and an outgoing debit is checked as
+sent by its own transaction, not against that transaction input cell.

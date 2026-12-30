@@ -2756,3 +2756,209 @@ test('a delivery from the named sender and message still closes an obligation', 
     assert.equal(result.groups.find((g) => g.owner === 'B')?.confirmed, 100n)
     assert.equal(result.groups.find((g) => g.owner === 'B')?.outstanding, 0n)
 })
+
+test('a confirmed obligation and a credit cannot claim the same delivery', () => {
+    const delivery = {
+        sender: 'A',
+        recipient: 'B',
+        messageHash: 'hash-ab-100',
+        senderTransaction: 'tx-a',
+        outputIndex: 0,
+        recipientTransaction: 'tx-b',
+        receipt: 'tx-b'
+    }
+    const obligation = entry({
+        id: 'obl-ab',
+        kind: 'obligation',
+        account: 'B',
+        owner: 'B',
+        amount: 100n,
+        transfer: 'transfer-ab',
+        ...delivery
+    })
+    const credit = entry({
+        id: 'credit-ab',
+        kind: 'credit',
+        account: 'B',
+        owner: 'B',
+        amount: 100n,
+        ...delivery
+    })
+    const snaps = [snapshot({ account: 'B', owner: 'B', before: 0n, after: 200n })]
+    assert.throws(
+        () => reconcileLedger(window, snaps, [obligation, credit]),
+        /claim the same delivered message/
+    )
+    assert.throws(
+        () => reconcileLedger(window, snaps, [credit, obligation]),
+        /claim the same delivered message/
+    )
+    const single = reconcileLedger(
+        window,
+        [snapshot({ account: 'B', owner: 'B', before: 0n, after: 100n })],
+        [obligation]
+    )
+    assert.equal(group(single, 'B').confirmed, 100n)
+    assert.equal(group(single, 'B').outstanding, 0n)
+    const open = { ...obligation, evidence: ['call'] as LedgerEntry['evidence'], receipt: undefined }
+    const settled = reconcileLedger(
+        window,
+        [snapshot({ account: 'B', owner: 'B', before: 0n, after: 100n })],
+        [open, { ...credit, settles: 'obl-ab', transfer: 'transfer-ab' }]
+    )
+    assert.equal(group(settled, 'B').confirmed, 100n)
+    assert.equal(group(settled, 'B').outstanding, 0n)
+})
+
+test('a different message does not close a prepared direct transfer', () => {
+    const obligation = entry({
+        id: 'obl-ab',
+        kind: 'obligation',
+        account: 'A',
+        owner: 'alice',
+        amount: 100n,
+        sender: 'A',
+        recipient: 'B',
+        messageHash: 'hash-ab',
+        transfer: 'transfer-ab',
+        evidence: ['call'],
+        receipt: undefined
+    })
+    const credit = entry({
+        id: 'credit-ab',
+        kind: 'credit',
+        account: 'B',
+        owner: 'alice',
+        amount: 100n,
+        settles: 'obl-ab',
+        sender: 'A',
+        recipient: 'B',
+        messageHash: 'hash-other',
+        senderTransaction: 'tx-a',
+        outputIndex: 0,
+        recipientTransaction: 'tx-b',
+        transfer: 'transfer-ab',
+        receipt: 'tx-b'
+    })
+    const snaps = [snapshot({ account: 'B', owner: 'alice', before: 0n, after: 100n })]
+    assert.throws(
+        () => reconcileLedger(window, snaps, [obligation, credit]),
+        /does not match the sender or message/
+    )
+    const matching = reconcileLedger(window, snaps, [obligation, { ...credit, messageHash: 'hash-ab' }])
+    assert.equal(group(matching, 'alice').confirmed, 100n)
+    assert.equal(group(matching, 'alice').outstanding, 0n)
+    const confirmed = reconcileLedger(window, snaps, [
+        { ...obligation, account: 'B', evidence: ['receipt', 'snapshot'], receipt: 'tx-b' }
+    ])
+    assert.equal(group(confirmed, 'alice').confirmed, 100n)
+    assert.equal(group(confirmed, 'alice').outstanding, 0n)
+})
+
+test('an outgoing debit in a linked transaction is not checked against its input cell', () => {
+    const snaps = [
+        snapshot({ account: 'B', owner: 'bob', before: 0n, after: 30n }),
+        snapshot({ account: 'C', owner: 'carol', before: 0n, after: 0n })
+    ]
+    const debit = {
+        id: 'debit-bc',
+        kind: 'instruction' as const,
+        account: 'B',
+        owner: 'bob',
+        asset: 'TON',
+        unit: 'nanotons',
+        amount: -70n,
+        sender: 'B',
+        recipient: 'C',
+        messageHash: 'hash-bc'
+    }
+    const transactions: LedgerLinkedTransaction[] = [
+        {
+            id: 'tx-b',
+            position: 15,
+            input: { sender: 'A', recipient: 'B', messageHash: 'hash-ab' },
+            entries: [
+                {
+                    id: 'credit-ab',
+                    kind: 'credit',
+                    account: 'B',
+                    owner: 'bob',
+                    asset: 'TON',
+                    unit: 'nanotons',
+                    amount: 100n,
+                    sender: 'A',
+                    recipient: 'B',
+                    messageHash: 'hash-ab'
+                },
+                debit,
+                {
+                    id: 'obl-bc',
+                    kind: 'obligation',
+                    account: 'C',
+                    owner: 'carol',
+                    asset: 'TON',
+                    unit: 'nanotons',
+                    amount: 70n,
+                    sender: 'B',
+                    recipient: 'C',
+                    messageHash: 'hash-bc',
+                    evidence: ['call']
+                }
+            ]
+        }
+    ]
+    const ledger = reconcileLedger(window, snaps, entriesFromLinkedTransactions(transactions, snaps))
+    assert.equal(group(ledger, 'bob').confirmed, 30n)
+    assert.equal(group(ledger, 'bob').difference, 0n)
+    assert.equal(group(ledger, 'carol').outstanding, 70n)
+    const wrongSender = [
+        { ...transactions[0], entries: [{ ...debit, sender: 'D' }] }
+    ] as LedgerLinkedTransaction[]
+    assert.throws(() => entriesFromLinkedTransactions(wrongSender, snaps), /does not match the input cell/)
+})
+
+test('call and notification evidence in a linked transaction never becomes a receipt', () => {
+    const snaps = [
+        snapshot({ account: 'B', owner: 'bob', before: 0n, after: 100n }),
+        snapshot({ account: 'C', owner: 'carol', before: 0n, after: 100n }),
+        snapshot({ account: 'D', owner: 'dave', before: 0n, after: 100n }),
+        snapshot({ account: 'E', owner: 'erin', before: 0n, after: 100n })
+    ]
+    const row = (id: string, account: string, owner: string, evidence?: LedgerEntry['evidence']) => ({
+        id,
+        kind: 'credit' as const,
+        account,
+        owner,
+        asset: 'TON',
+        unit: 'nanotons',
+        amount: 100n,
+        receipt: 'claimed-receipt',
+        evidence
+    })
+    const entries = entriesFromLinkedTransactions(
+        [
+            {
+                id: 'tx-weak',
+                position: 15,
+                entries: [
+                    row('call-row', 'B', 'bob', ['call']),
+                    row('notification-row', 'C', 'carol', ['notification']),
+                    row('both-row', 'D', 'dave', ['call', 'notification']),
+                    row('receipt-row', 'E', 'erin', ['receipt'])
+                ]
+            }
+        ],
+        snaps
+    )
+    for (const id of ['call-row', 'notification-row', 'both-row']) {
+        const found = entries.find((item) => item.id === id)
+        assert.equal(found?.receipt, undefined)
+        assert.equal(found?.evidence?.includes('receipt'), false)
+    }
+    const ledger = reconcileLedger(window, snaps, entries)
+    assert.equal(group(ledger, 'bob').confirmed, 0n)
+    assert.equal(group(ledger, 'bob').unconfirmed, 100n)
+    assert.equal(group(ledger, 'carol').confirmed, 0n)
+    assert.equal(group(ledger, 'dave').confirmed, 0n)
+    assert.equal(group(ledger, 'erin').confirmed, 100n)
+})

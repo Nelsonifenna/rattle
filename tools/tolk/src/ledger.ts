@@ -880,7 +880,15 @@ function openObligationAmounts(
     // as the return to A), never two movements.
     const deliveries = new Map<string, string>()
     for (const entry of entries) {
-        if (entry.kind !== 'credit' && entry.kind !== 'return') continue
+        // A confirmed obligation already counts its delivery, so a credit
+        // or return naming the same delivery would count it twice. An
+        // open obligation does not count yet, and its settlement is the
+        // one confirmed row for that delivery.
+        const countsDelivery =
+            entry.kind === 'credit' ||
+            entry.kind === 'return' ||
+            (entry.kind === 'obligation' && confirmedIds.has(entry.id))
+        if (!countsDelivery) continue
         const identities = [
             entry.messageHash === undefined ? undefined : 'message:' + entry.messageHash,
             entry.senderTransaction === undefined || entry.outputIndex === undefined
@@ -1023,32 +1031,33 @@ function openObligationAmounts(
             throw new Error(
                 `ledger entry ${entry.id} settlement direction does not match obligation ${target.id}`
             )
-        const directSender =
-            target.sender !== undefined && target.sender !== target.account ? target.sender : undefined
-        const expectedSender = directSender
-        const expectedMessage = directSender !== undefined ? target.messageHash : undefined
-        const carriesDelivery =
-            entry.messageHash !== undefined ||
-            entry.senderTransaction !== undefined ||
-            entry.recipientTransaction !== undefined ||
-            entry.outputIndex !== undefined
+        // A direct transfer names its sender and message on the
+        // obligation itself, whether the row was prepared or derived
+        // from a delivery. A credit naming a different sender or
+        // message is a different movement, however well receipted.
+        // Multi hop obligations name a beneficiary and carry the
+        // opening binding instead, because an intermediate sender
+        // legitimately settles those.
         if (
             entry.kind === 'credit' &&
-            entry.account === target.account &&
-            target.recipient === target.account &&
-            target.evidence.includes('delivery') &&
-            carriesDelivery &&
-            ((expectedSender !== undefined &&
-                entry.sender !== expectedSender &&
-                entry.openingSender !== expectedSender) ||
-                (expectedMessage !== undefined &&
-                    entry.messageHash !== expectedMessage &&
-                    entry.openingMessageHash !== expectedMessage) ||
-                (directSender !== undefined &&
+            target.beneficiary === undefined &&
+            (((target.messageHash !== undefined ||
+                (target.evidence.includes('delivery') && target.recipient === target.account)) &&
+                target.sender !== undefined &&
+                entry.sender !== undefined &&
+                entry.sender !== target.sender &&
+                entry.openingSender !== target.sender) ||
+                (target.messageHash !== undefined &&
+                    entry.messageHash !== undefined &&
+                    entry.messageHash !== target.messageHash &&
+                    entry.openingMessageHash !== target.messageHash) ||
+                (target.messageHash !== undefined &&
+                    target.sender !== undefined &&
                     target.senderTransaction !== undefined &&
-                    entry.sender === directSender &&
+                    entry.sender === target.sender &&
+                    entry.senderTransaction !== undefined &&
                     entry.senderTransaction !== target.senderTransaction &&
-                    entry.openingSender !== directSender))
+                    entry.openingSender !== target.sender))
         ) {
             throw new Error(
                 `ledger entry ${entry.id} does not match the sender or message of obligation ${target.id} (opening binding)`
@@ -1254,21 +1263,36 @@ export function entriesFromLinkedTransactions(
         for (const entry of transaction.entries) {
             if (transaction.input !== undefined && entry.kind !== 'fee') {
                 const input = transaction.input
+                // An outgoing debit or the obligation it creates is sent
+                // by this transaction, so its sender is the input
+                // recipient and its recipient and message are the next
+                // hop, never the input cell. Any other sender is still
+                // checked against the input cell in full.
+                const outgoing =
+                    (entry.kind === 'instruction' || entry.kind === 'obligation') &&
+                    input.recipient !== undefined &&
+                    entry.sender === input.recipient &&
+                    (entry.recipient ?? entry.account) !== input.recipient &&
+                    (entry.kind === 'instruction'
+                        ? entry.account === input.recipient
+                        : entry.account === input.recipient ||
+                          entry.account === (entry.recipient ?? entry.account))
                 if (
-                    (input.sender !== undefined && entry.sender !== input.sender) ||
-                    (input.recipient !== undefined &&
-                        (entry.recipient ?? entry.account) !== input.recipient) ||
-                    (input.messageHash !== undefined && entry.messageHash !== input.messageHash) ||
-                    (entry.kind === 'obligation' &&
-                        ((input.sender !== undefined &&
-                            entry.openingSender !== undefined &&
-                            entry.openingSender !== input.sender) ||
-                            (input.recipient !== undefined &&
-                                entry.openingRecipient !== undefined &&
-                                entry.openingRecipient !== input.recipient) ||
-                            (input.messageHash !== undefined &&
-                                entry.openingMessageHash !== undefined &&
-                                entry.openingMessageHash !== input.messageHash)))
+                    !outgoing &&
+                    ((input.sender !== undefined && entry.sender !== input.sender) ||
+                        (input.recipient !== undefined &&
+                            (entry.recipient ?? entry.account) !== input.recipient) ||
+                        (input.messageHash !== undefined && entry.messageHash !== input.messageHash) ||
+                        (entry.kind === 'obligation' &&
+                            ((input.sender !== undefined &&
+                                entry.openingSender !== undefined &&
+                                entry.openingSender !== input.sender) ||
+                                (input.recipient !== undefined &&
+                                    entry.openingRecipient !== undefined &&
+                                    entry.openingRecipient !== input.recipient) ||
+                                (input.messageHash !== undefined &&
+                                    entry.openingMessageHash !== undefined &&
+                                    entry.openingMessageHash !== input.messageHash))))
                 )
                     throw new Error(
                         `ledger entry ${entry.id} does not match the input cell of transaction ${transaction.id}`
@@ -1387,20 +1411,30 @@ export function entriesFromLinkedTransactions(
             )
     )
     return unique.flatMap((transaction) =>
-        transaction.entries.map((entry) => ({
-            ...entry,
-            position: transaction.position,
-            receipt:
-                transaction.callOnly || transaction.aborted || entry.kind === 'obligation'
-                    ? undefined
-                    : (entry.receipt ?? transaction.id),
-            evidence:
-                transaction.callOnly || transaction.aborted || entry.kind === 'obligation'
+        transaction.entries.map((entry) => {
+            // Call, notification or snapshot evidence on its own is a
+            // claim, not a receipt. Sitting in an executed transaction
+            // does not promote it, and a receipt reference carried by
+            // such a row confirms nothing.
+            const weakOnly =
+                entry.evidence !== undefined &&
+                entry.evidence.length > 0 &&
+                entry.evidence.every(
+                    (item) => item === 'call' || item === 'notification' || item === 'snapshot'
+                )
+            const unconfirmed =
+                transaction.callOnly || transaction.aborted || entry.kind === 'obligation' || weakOnly
+            return {
+                ...entry,
+                position: transaction.position,
+                receipt: unconfirmed ? undefined : (entry.receipt ?? transaction.id),
+                evidence: unconfirmed
                     ? ([...new Set([...(entry.evidence ?? []), 'call'])] as LedgerEvidence[])
                     : afterSnapshots.has(keyOf(entry.account, entry.asset, entry.unit, entry.owner))
                       ? ([...new Set([...(entry.evidence ?? []), 'receipt', 'snapshot'])] as LedgerEvidence[])
                       : ([...new Set([...(entry.evidence ?? []), 'receipt'])] as LedgerEvidence[])
-        }))
+            }
+        })
     )
 }
 
