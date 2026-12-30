@@ -17,6 +17,12 @@ The [installer](docs/install) and [Tolk spec](spec/tolk.spec.md) have their own 
 
 Run [Checks](https://github.com/ever-guild/rattle/actions/workflows/checks.yml) manually for the full suite, a local bootstrap is optional
 
+## Preview the documentation
+
+When a pull request changes the public site, open **View deployment** for `docs-preview-<number>`. Check the short commit ID in the toolbar before sharing a link to a chapter
+
+See [documentation previews](docs/ci/previews.md) for the local browser check and how previews expire
+
 ## Check the landing page
 
 [Lighthouse CI](.github/workflows/lighthouse.yml) runs three mobile audits in Chrome when a pull request or push to `main` changes [the landing page](docs/index.html), [its icon](docs/rattle.svg), [the audit configuration](lighthouserc.js) or the workflow itself

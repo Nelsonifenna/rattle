@@ -13,6 +13,7 @@
 - [Prove a complete TVM arithmetic run](tvm-model/README.md#prove-and-verify-one-run) from its code cell through gas, halt and commit. [Verify the arithmetic receipt](tvm-model/README.md#qualify-the-arithmetic-profile) offline for 12 of 919 CP0 instructions
 - Proved [which step the TVM interpreter takes](tvm-model/CLAIM.md#reachable-steps) for every reachable state in the 12-instruction arithmetic profile, including faults and gas exhaustion. [Check and replay the steps](tvm-model/README.md#check-reachable-steps) for a saved program
 - Use the [agent prompts](docs/llms.txt) to compare builds of the [same Telegram game](docs/sample.spec.md) or [find a lending pool discrepancy](tools/tolk/README.md#reconcile-a-lending-pool) that leaves the net balance unchanged
+- [Preview the built documentation](docs/ci/previews.md) from a pull request, including generated Guide chapters and their interactive examples
 
 ## 1.0.0-alpha.3
 
