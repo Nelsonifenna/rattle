@@ -363,7 +363,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          # Impact compares BASE to HEAD and compiler inputs to the pinned release.
+          fetch-depth: 0
       - run: .github/scripts/runner.sh
       - name: Install reference compiler
         env:

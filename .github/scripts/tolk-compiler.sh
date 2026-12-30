@@ -4,11 +4,19 @@ set -euo pipefail
 
 ci_manifest=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../../tools/ci/Cargo.toml")
 compiler_matches() {
-    cargo run -q --locked --offline --manifest-path "$ci_manifest" -- compiler "$1"
+    cargo run -q --locked --offline --manifest-path "$ci_manifest" --bin rattle-native-ci -- compiler "$@"
+}
+
+compiler_inputs() {
+    cargo run -q --locked --offline --manifest-path "$ci_manifest" --bin rattle-native-ci -- compiler-inputs
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-    revision=669308c93895f194ade562d7de490e4549706eea
+    if [[ ${1:-} == --inputs ]]; then
+        compiler_inputs
+        exit
+    fi
+    revision=$(cargo run -q --locked --offline --manifest-path "$ci_manifest" --bin rattle-native-ci -- compiler-reference)
     matching=$(compiler_matches "$revision")
     if [[ ${1:-} == --bootstrap-only && $matching == true ]]; then
         echo "matching=true" >> "$GITHUB_OUTPUT"

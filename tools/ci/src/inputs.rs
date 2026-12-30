@@ -1,36 +1,6 @@
-// Inputs cross module boundaries. Keep deleted paths classifiable, too.
-pub const AUX: [&str; 5] = [
-    "antt/bench/workload/",
-    "antt/mathlib/tools/",
-    "antt/tools/",
-    "antt/third_party/cctt/bench/",
-    "antt/third_party/smalltt/bench/",
-];
-const DEMO: &str = "x86-model/x86-examples/java/Demo.java";
+// Keep the fallback selector out of the compiler and Bazel impact binaries.
+pub(crate) use super::native_inputs::*;
 
-pub fn auxiliary(p: &str) -> bool {
-    p == DEMO
-        || (p.ends_with(".py")
-            && AUX.iter().any(|d| p.starts_with(d))
-            && !p.starts_with("antt/tools/agda2antt/"))
-}
-fn antt_docs(p: &str) -> bool {
-    p.starts_with("antt/docs/") && p.ends_with(".md")
-}
-pub fn native(p: &str) -> bool {
-    ["antt/", "rattle/", "x86-model/"]
-        .iter()
-        .any(|d| p.starts_with(d))
-        && !auxiliary(p)
-        && !antt_docs(p)
-}
-pub fn fixture(p: &str) -> bool {
-    p.starts_with("rattle/tests/programs/")
-        && !p.starts_with("rattle/tests/programs/cat/")
-        && [".rt", ".antt", "/output"]
-            .iter()
-            .any(|end| p.ends_with(end))
-}
 pub fn skill(p: &str) -> bool {
     p.starts_with("skills/") && p.ends_with("/SKILL.md") && p.matches('/').count() == 2
 }
@@ -205,6 +175,28 @@ mod tests {
         assert!(native("antt/docs/primer/src/Cubes.antt"));
         assert!(native("antt/crates/antt-elab/src/session/graph.rs"));
     }
+    #[test]
+    fn compiler_inputs_exclude_unrelated_checks_and_prose() {
+        for path in [
+            "tools/ci/src/plan.rs",
+            "antt/docs/primer/src/Cubes.antt",
+            "antt/README.md",
+            "rattle/README.md",
+            "rattle/docs/GUIDE.md",
+            "rattle/tests/programs/hello/output",
+        ] {
+            assert!(!compiler(path), "{path}");
+        }
+        for path in [
+            "rattle/tests/defs.bzl",
+            "antt/NOTICE.md",
+            "rattle/compiler/main.rt",
+            ".cargo/config.toml",
+        ] {
+            assert!(compiler(path), "{path}");
+        }
+    }
+
     #[test]
     fn native_inputs() {
         for p in [

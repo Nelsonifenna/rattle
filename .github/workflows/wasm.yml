@@ -5,6 +5,11 @@ on:
       suites:
         type: string
         required: true
+    outputs:
+      suites:
+        value: ${{ jobs.verify.outputs.suites }}
+      digest:
+        value: ${{ jobs.prepare.outputs.digest }}
   workflow_dispatch:
 
 permissions:
@@ -95,6 +100,19 @@ jobs:
           DIGEST: ${{ needs.prepare.outputs.digest }}
           SUITE: ${{ matrix.suite }}
         run: bash .github/scripts/wasm-suite.sh
+      - name: Record the suite and the archive it tested
+        env:
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          [[ $DIGEST =~ ^[0-9a-f]{64}$ ]]
+          printf '%s %s\n' "$SUITE" "$DIGEST" > "$RUNNER_TEMP/receipt.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wasm-receipt-${{ github.run_attempt }}-${{ matrix.suite }}
+          path: ${{ runner.temp }}/receipt.txt
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && matrix.suite == 'integration'
         with:
@@ -105,5 +123,36 @@ jobs:
     needs: [prepare, test]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
+    outputs:
+      suites: ${{ steps.receipts.outputs.suites }}
     steps:
       - run: test "${{ needs.prepare.result }}" = success && test "${{ needs.test.result }}" = success
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: wasm-receipt-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/receipts
+          merge-multiple: false
+      - id: receipts
+        env:
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+          SUITES: ${{ github.event_name == 'workflow_dispatch' && '["integration","linked","finite","orders","execution","counter"]' || inputs.suites }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+
+          expected = json.loads(os.environ["SUITES"])
+          digest = os.environ["DIGEST"]
+          root = Path(os.environ["RUNNER_TEMP"]) / "receipts"
+          prefix = "wasm-receipt-" + os.environ["GITHUB_RUN_ATTEMPT"] + "-"
+          if (not expected or len(set(expected)) != len(expected) or
+                  not re.fullmatch("[a-f0-9]{64}", digest) or
+                  {p.name for p in root.iterdir()} != {prefix + s for s in expected}):
+              raise SystemExit("WASM suite inventory mismatch")
+          for suite in expected:
+              path = root / (prefix + suite) / "receipt.txt"
+              if path.read_text() != f"{suite} {digest}\n":
+                  raise SystemExit(f"WASM archive mismatch for {suite}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("suites=" + json.dumps(expected), file=out)
+          PY

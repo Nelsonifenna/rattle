@@ -3,3 +3,9 @@ name = "rattle-ci"
 version = "0.1.0"
 edition = "2024"
 publish = false
+default-run = "rattle-ci"
+
+[[bin]]
+name = "rattle-native-ci"
+path = "src/native.rs"
+test = false
