@@ -5,41 +5,105 @@ on:
     branches: [main]
     paths:
       - docs/**
+      - guide/**
+      - .github/scripts/site.sh
+      - .github/scripts/preview/**
       - .github/workflows/pages.yml
   workflow_dispatch:
+  workflow_run:
+    workflows: [Documentation preview, Guide]
+    types: [completed]
+  # Cleanup runs from main even when a contributor deletes the preview workflow.
+  pull_request_target:
+    branches: [main]
+    types: [closed]
 
-permissions:
-  contents: read
+permissions: {}
 
+# GitHub can replace a pending run. Each run reconciles all open heads.
 concurrency: pages
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'ever-guild/rattle' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      publish: ${{ steps.collect.outputs.publish }}
+      manifest: ${{ steps.collect.outputs.manifest }}
+      viewer: ${{ steps.collect.outputs.viewer }}
+      revision: ${{ steps.base.outputs.revision }}
+      cleanup: ${{ steps.collect.outputs.cleanup }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          # Never check out a PR ref in this workflow.
+          ref: refs/heads/main
           persist-credentials: false
-      - name: Install SVG renderer and fonts
+          sparse-checkout: |
+            docs
+            guide
+            .github/scripts
+            .github/workflows
+      - id: base
         run: |
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          key=$(git ls-tree HEAD -- docs guide .github/scripts/site.sh .github/workflows/pages.yml | sha256sum | cut -d' ' -f1)
+          echo "key=pages-main-v1-$key" >> "$GITHUB_OUTPUT"
+      - name: Select current preview artifacts and encode them as data
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITE_KEY: ${{ steps.base.outputs.key }}
+        working-directory: .github/scripts
+        run: python3 -B -m preview.publish collect
+      - name: Reuse the published main site for preview-only updates
+        if: &publish steps.collect.outputs.publish == 'true'
+        id: restore
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          key: ${{ steps.base.outputs.key }}
+          path: ${{ runner.temp }}/production
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: &rebuild steps.collect.outputs.publish == 'true' && steps.restore.outputs.cache-hit != 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build main and render the social preview
+        if: *rebuild
+        run: |
+          bash .github/scripts/site.sh "$RUNNER_TEMP/production"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends librsvg2-bin imagemagick fonts-liberation fonts-dejavu-core
-      - name: Render the social preview
-        shell: bash
-        run: |
-          bash -n docs/install
-          cp -R docs "$RUNNER_TEMP/site"
-          cd "$RUNNER_TEMP/site/social"
+          cd "$RUNNER_TEMP/production/social"
           rsvg-convert preview.svg | convert png:- +dither -colors 128 -strip -define png:compression-level=9 PNG8:preview.png
           test "$(identify -format '%wx%h' preview.png)" = 1280x640
           test "$(stat -c %s preview.png)" -lt 102400
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+      - name: Save only the clean main site
+        if: *rebuild
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          key: ${{ steps.base.outputs.key }}
+          path: ${{ runner.temp }}/production
+      - name: Attach the fresh set of preview data
+        if: *publish
+        run: |
+          test ! -e "$RUNNER_TEMP/production/preview/data"
+          cp -R "$RUNNER_TEMP/production" "$RUNNER_TEMP/site"
+          mv "$RUNNER_TEMP/preview-data" "$RUNNER_TEMP/site/preview/data"
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+        if: *publish
         with:
           path: ${{ runner.temp }}/site
+          retention-days: 1
 
   deploy:
     needs: build
+    if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
       pages: write
@@ -49,4 +113,52 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+
+  notify:
+    needs: [build, deploy]
+    if: >-
+      always() && needs.build.result == 'success' &&
+      (needs.deploy.result == 'success' ||
+      (needs.deploy.result == 'skipped' && needs.build.outputs.publish == 'false'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      deployments: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.build.outputs.revision }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/preview
+      - name: Confirm the live files before announcing a deployment
+        working-directory: .github/scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST: ${{ needs.build.outputs.manifest }}
+          VIEWER: ${{ needs.build.outputs.viewer }}
+        run: python3 -B -m preview.publish report >> "$GITHUB_STEP_SUMMARY"
+
+  cleanup:
+    needs: build
+    if: always() && needs.build.outputs.cleanup != '' && needs.build.outputs.cleanup != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.build.outputs.revision }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/preview
+      - name: Remove archived previews for closed and merged pull requests
+        working-directory: .github/scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOSED: ${{ needs.build.outputs.cleanup }}
+        run: python3 -B -m preview.publish cleanup "$CLOSED"

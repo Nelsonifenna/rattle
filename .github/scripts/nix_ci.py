@@ -385,10 +385,12 @@ def plan(base):
         if report:
             print("\nCoverage of changed files is recorded in the plan artifact.\n", file=summary)
         if event == "pull_request" and command("git", "diff", "--name-only", base, sha, "--",
-                                               "docs/index.html", "docs/rattle.svg", "docs/llms.txt",
-                                               "docs/*.md"):
+                                               "docs/", "guide/", ".github/scripts/site.sh", ".github/scripts/preview/",
+                                               ".github/workflows/preview.yml"):
             number = int(os.environ["PR_NUMBER"])
-            print(f"\n[Preview landing for #{number}](https://ever-guild.github.io/rattle/preview/?pr={number})",
+            print(f"\n[Documentation preview for #{number}]"
+                  f"(https://ever-guild.github.io/rattle/preview/?pr={number}&sha={state['head']})"
+                  " becomes available when the preview deployment succeeds.",
                   file=summary)
 
 
