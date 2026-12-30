@@ -102,6 +102,10 @@ function dataUri(path, active = new Set()) {
         next.add(path)
         return 'data:text/css;charset=utf-8;base64,' + base64(rewriteCss(text(bytes), path, next))
     }
+    return fileUri(path, bytes)
+}
+
+function fileUri(path, bytes) {
     let raw = ''
     for (let start = 0; start < bytes.length; start += 0x8000) {
         raw += String.fromCharCode(...bytes.subarray(start, start + 0x8000))
@@ -128,7 +132,9 @@ function rewriteTag(tag, fromPath) {
             }
             const item = resolve(value, fromPath)
             if (!item || !files.has(item.path)) return whole
-            if (attribute.toLowerCase() === 'href' && /<a\b/i.test(tag) && pagePath(item.path)) return whole
+            if (/^<a\b/i.test(tag) && attribute.toLowerCase() === 'href') {
+                return attribute + '=' + quote + fileUri(item.path, files.get(item.path)) + quote
+            }
             return attribute + '=' + quote + dataUri(item.path) + item.hash + quote
         })
 }
@@ -136,8 +142,12 @@ function rewriteTag(tag, fromPath) {
 function rewriteResources(html, fromPath) {
     html = html.replace(/<style\b([^>]*)>([\s\S]*?)<\/style\s*>/gi,
         (_whole, attrs, value) => '<style' + attrs + '>' + rewriteCss(value, fromPath, new Set()) + '</style>')
-    return html.replace(/<(script|link|img|source|video|audio|iframe|object|embed|input|image|use)\b[^>]*>/gi,
-        tag => rewriteTag(tag, fromPath))
+    return html.replace(/<(script|link|img|source|video|audio|iframe|object|embed|input|image|use|a)\b[^>]*>/gi,
+        (tag, name) => {
+            // Ordinary links go through the document router. Downloads use the bundled file.
+            if (name.toLowerCase() === 'a' && !/\sdownload(?:\s|=|>)/i.test(tag)) return tag
+            return rewriteTag(tag, fromPath)
+        })
 }
 
 function rewriteSearchIndex(html, fromPath) {

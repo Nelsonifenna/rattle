@@ -37,6 +37,14 @@ async function test(browser) {
     const sandbox = await page.locator('#preview').getAttribute('sandbox')
     assert(sandbox && !sandbox.includes('allow-same-origin'))
     await frame.locator('body').waitFor()
+    await frame.locator('#app-tab').click()
+    await frame.locator('#mode').selectOption('baseline')
+    const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        frame.locator('#app a[download]').click(),
+    ])
+    assert.equal(download.suggestedFilename(), 'sample.spec.md')
+    assert.deepEqual(fs.readFileSync(await download.path()), Buffer.from(site.files['sample.spec.md'], 'base64'))
     if (site.files['guide/index.html']) {
         await frame.locator('a[href="guide/index.html"]').first().click()
         await frame.locator('main h1').first().waitFor()
