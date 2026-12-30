@@ -1,0 +1,54 @@
+name: Documentation preview
+
+# Preview the two public source trees. Checks owns required verification.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - docs/**
+      - guide/**
+      - .github/scripts/site.sh
+      - .github/scripts/preview/**
+      - .github/workflows/preview.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /docs/
+            /guide/
+            /.github/scripts/
+            /tools/wasm/package.json
+            /tools/wasm/package-lock.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build the site and run any Guide lessons
+        run: bash .github/scripts/site.sh "$RUNNER_TEMP/site"
+      - name: Open the generated site in the sandboxed viewer
+        run: |
+          python3 -B .github/scripts/preview/bundle.py "$RUNNER_TEMP/site" > "$RUNNER_TEMP/preview.json"
+          npm ci --prefix tools/wasm --ignore-scripts --no-fund --no-audit
+          CHROME_BIN=$(command -v google-chrome) NODE_PATH=tools/wasm/node_modules \
+            node .github/scripts/preview/browser.cjs "$RUNNER_TEMP/preview.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rattle-preview-${{ github.event.number }}
+          path: ${{ runner.temp }}/site
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true

@@ -122,7 +122,7 @@ class DerivationGraphMutations(unittest.TestCase):
         for name in (
             "pr146-before", "pr146-after", "pr152-before", "pr152-after", "readme", "routing",
             "avm-routing", "schedule", "mode", "rename", "workflow", "wire", "toggle", "spec",
-            "accounting", "accounting-docs", "inspection", "selector", "transfer",
+            "accounting", "accounting-docs", "inspection", "selector", "transfer", "guide", "viewer",
         ):
             roots[name] = cls.work / name
             clone_tree(cls.base, roots[name])
@@ -153,6 +153,11 @@ class DerivationGraphMutations(unittest.TestCase):
 
         readme = roots["readme"] / "README.md"
         replace_bytes(readme, readme.read_bytes() + b"\nGraph mutation fixture.\n")
+        # A generated chapter can depend on files outside docs, including
+        # inputs which do not have a Markdown extension.
+        replace_bytes(roots["guide"] / "guide/cases/preview/expected.txt", b"100\n")
+        viewer = roots["viewer"] / "docs/preview/preview.js"
+        replace_bytes(viewer, viewer.read_bytes() + b"\n// updated document selector\n")
         replace_bytes(roots["spec"] / "spec/new-graph-fixture.spec.md", b"# A new specification\n")
         route = roots["routing"] / "tools/contracts/acceptance/routing.py"
         replace_bytes(route, route.read_bytes() + b"\n# graph mutation fixture\n")
@@ -218,6 +223,8 @@ in {{
   pr152Before = graph roots.pr152-before;
   pr152After = graph roots.pr152-after;
   readme = graph roots.readme;
+  guide = graph roots.guide;
+  viewer = graph roots.viewer;
   spec = graph roots.spec;
   routing = graph roots.routing;
   avmRouting = graph roots.avm-routing;
@@ -299,6 +306,13 @@ in {{
     def test_new_unreferenced_specification_is_documentation_only(self) -> None:
         self.assertEqual(changed(self.graphs["base"], self.graphs["spec"], "checks"), {"documentation"})
         self.assertEqual(changed(self.graphs["base"], self.graphs["spec"], "native"), set())
+
+    def test_preview_and_lesson_inputs_select_documentation_only(self) -> None:
+        for variant in ("guide", "viewer"):
+            with self.subTest(change=variant):
+                self.assertEqual(changed(self.graphs["base"], self.graphs[variant], "checks"),
+                                 {"documentation"})
+                self.assertEqual(changed(self.graphs["base"], self.graphs[variant], "native"), set())
 
     def test_tolk_wire_vectors_reach_unit_and_acceptance(self) -> None:
         self.assertEqual(changed(self.graphs["base"], self.graphs["wire"], "checks"), set())

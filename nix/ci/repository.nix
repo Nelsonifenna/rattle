@@ -76,7 +76,7 @@ let
     ".github/runner/bridge.py"
     "docs/install"
     "tools/tolk/tests/compat/compiler.sh"
-  ]);
+  ] ++ [ (pythonFiles ".github/scripts/preview") ]);
   pythonFiles = path: fileset.fileFilter
     (file: file.hasExt "py")
     (at path);

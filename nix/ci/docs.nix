@@ -56,13 +56,10 @@ let
     validator
     tests
     (root + "/.github/workflows/documentation.yml")
+    (root + "/.github/scripts/preview/browser.cjs")
     (root + "/tools/ci/src/documentation.rs")
-    (root + "/docs/llms.txt")
-    (root + "/docs/index.html")
-    (root + "/docs/preview/index.html")
-    (root + "/docs/rattle.svg")
-    (root + "/docs/.nojekyll")
-    (root + "/docs/social/preview.svg")
+    (root + "/docs")
+    (fileset.maybeMissing (root + "/guide"))
     (root + "/antt/docs/images")
     (root + "/antt/docs/primer")
     (root + "/antt/docs/slow-checks/toys")
@@ -75,7 +72,7 @@ let
 
   documentation = pkgs.runCommand "rattle-documentation" {
     src = documentationSources;
-    nativeBuildInputs = [ pkgs.python3 pkgs.bash ];
+    nativeBuildInputs = [ pkgs.python3 pkgs.bash pkgs.nodejs-slim_24 ];
     dontUnpack = true;
   } ''
     export PYTHONDONTWRITEBYTECODE=1
@@ -83,6 +80,18 @@ let
     bash -n "$src/antt/docs/slow-checks/toys/run-all.sh"
     test -s "$src/antt/docs/slow-checks/toys/RESULTS.txt"
     test -f "$src/docs/.nojekyll"
+    node --check "$src/.github/scripts/preview/browser.cjs"
+    for file in "$src"/docs/preview/*.js; do
+      if test -f "$file"; then node --check "$file"; fi
+    done
+    if test -d "$src/guide"; then
+      (
+        cd "$src"
+        while IFS= read -r -d "" script; do bash -n "$script"; done < <(find guide -name '*.sh' -print0)
+        while IFS= read -r -d "" script; do node --check "$script"; done < <(find guide \( -name '*.mjs' -o -name '*.js' \) -print0)
+        node guide/index.mjs
+      )
+    fi
     python3 - "$src" <<'PY'
     import json
     import sys

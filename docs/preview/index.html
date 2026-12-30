@@ -3,45 +3,55 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Rattle landing preview</title>
+<title>Rattle pull request preview</title>
 <link rel="icon" href="../rattle.svg" type="image/svg+xml">
 <style>
-  body { margin: 0; height: 100dvh; display: flex; flex-direction: column; font: 14px system-ui; }
-  header { padding: .6rem 1rem; background: #ffe9ae; color: #271d07; }
-  iframe { border: 0; width: 100%; flex: 1; }
+  :root { color-scheme: light; font: 13px/1.4 system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 100%; height: 100dvh; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); background: #f7f5ef; color: #24211a; }
+  header { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; padding: .45rem .8rem; border-bottom: 1px solid #d6d1c5; background: #fffdf8; }
+  .brand { display: flex; align-items: baseline; gap: .45rem; white-space: nowrap; }
+  .brand strong { font-size: 14px; }
+  #identity { color: #4c483e; }
+  .toolbar { display: flex; align-items: center; gap: .55rem; flex: 1 1 18rem; min-width: 0; }
+  #status { margin-left: auto; max-width: 100%; padding: .18rem .55rem; border-radius: .7rem; overflow-wrap: anywhere; background: #eeeae1; color: #4c483e; }
+  #status[data-kind="error"] { background: #f9e3e1; color: #7d1717; }
+  #status[data-kind="pending"] { background: #fff0c8; color: #5a4100; }
+  #status[data-kind="ready"] { background: #e2f2e7; color: #174b2b; }
+  #origin-label { color: #6d675c; font-size: 11px; white-space: nowrap; }
+  a { color: #154e87; }
+  button, select { font: inherit; }
+  button { padding: .2rem .5rem; border: 1px solid #c9c3b7; border-radius: .35rem; background: #fff; color: inherit; cursor: pointer; }
+  button:disabled { cursor: progress; opacity: .6; }
+  select { max-width: min(45vw, 35rem); min-width: 10rem; padding: .22rem .35rem; border: 1px solid #c9c3b7; border-radius: .35rem; background: #fff; color: inherit; }
+  .nav-link { text-decoration: none; white-space: nowrap; }
+  iframe { border: 0; width: 100%; height: 100%; min-height: 0; background: white; }
+  .hidden { display: none; }
+  @media (max-width: 600px) {
+    header { gap: .35rem .55rem; padding: .35rem .55rem; }
+    .brand { flex: 1 1 auto; }
+    .toolbar { order: 2; flex-basis: 100%; gap: .45rem; }
+    #origin-label { font-size: 10px; }
+    select { flex: 1 1 auto; max-width: none; min-width: 0; }
+    .nav-link { font-size: 12px; }
+  }
 </style>
-<header>Loading preview…</header>
-<iframe title="Unreviewed landing page" sandbox="allow-scripts allow-downloads"></iframe>
-<script type="module">
-  const id = new URLSearchParams(location.search).get('pr')
-  const status = document.querySelector('header')
-  const repo = 'ever-guild/rattle'
-  async function load(url) {
-    const response = await fetch(url, { credentials: 'omit', cache: 'no-store' })
-    if (!response.ok) throw new Error('GitHub returned ' + response.status)
-    return response
-  }
-  async function preview() {
-    if (!/^[1-9]\d{0,8}$/.test(id)) throw new Error('Use ?pr= followed by a pull request number')
-    const pr = await (await load(`https://api.github.com/repos/${repo}/pulls/${id}`)).json()
-    if (pr.merged) return location.replace('../')
-    if (pr.state !== 'open') {
-      status.textContent = 'Preview unavailable. This pull request is closed.'
-      return
-    }
-    const sha = pr.head.sha
-    if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid revision')
-    const base = `https://raw.githubusercontent.com/${repo}/${sha}/docs/`
-    const html = await (await load(base + 'index.html')).text()
-    const link = document.createElement('a')
-    link.href = `https://github.com/${repo}/pull/${id}`
-    link.textContent = `PR #${id} · ${sha.slice(0, 9)}`
-    status.replaceChildren('Unreviewed preview · ', link)
-    // Keep PR scripts in an opaque origin, separate from the published site.
-    document.querySelector('iframe').srcdoc = '<!doctype html><base href="' + base + '">' + html
-  }
-  preview().catch(error => {
-    status.textContent = 'Preview unavailable. ' + error.message
-  })
-</script>
+<header>
+  <div class="brand"><strong>Rattle</strong><span id="identity">PR preview</span></div>
+  <div class="toolbar" aria-label="Preview controls">
+    <a id="landing" class="nav-link" href="./">Home</a>
+    <label class="hidden" for="document">Document</label>
+    <select id="document" aria-label="Open a document" disabled>
+      <option value="">Loading documents…</option>
+    </select>
+    <a id="guide" class="nav-link hidden">Guide</a>
+  </div>
+  <span id="origin-label">Unreviewed preview</span>
+  <span id="status" role="status" aria-live="polite" data-kind="pending">Checking PR…</span>
+  <button id="retry" class="hidden" type="button">Retry</button>
+  <a id="pull-request" class="hidden" rel="noreferrer">PR</a>
+  <a id="checks" class="hidden" rel="noreferrer">Checks</a>
+</header>
+<iframe id="preview" title="Unreviewed pull request documentation" sandbox="allow-scripts allow-downloads" referrerpolicy="no-referrer"></iframe>
+<script src="preview.js" defer></script>
 </html>
