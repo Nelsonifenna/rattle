@@ -1923,15 +1923,26 @@ impl<'t> Entry<'t> {
         ) -> Result<R, crate::plugin::Refusal>,
     ) -> Result<R, crate::plugin::Refusal> {
         let read = self.read_in_the_scope(names, at, scope, then);
-        match read.as_ref().err().filter(|it| it.sticks()) {
-            Some(it) if it.kind == crate::scope::ScopeErrorKind::ResourceLimit => {
+        match read.as_ref().err() {
+            Some(it) if it.sticks() && it.kind == crate::scope::ScopeErrorKind::ResourceLimit => {
                 self.admit.feels(crate::elab::error::Limit::Stack)
             }
-            Some(_) => {
+            Some(it) if it.sticks() => {
                 let why = "antt met a bug of its own while it read a term";
                 self.admit.reads_missing.get_or_insert(why.into());
             }
+            Some(it) if it.bars_fallback() => {
+                self.admit
+                    .reads_missing
+                    .get_or_insert("a plug-in could not resolve a required module".into());
+            }
+            Some(it) if it.needs_recheck() => {
+                self.admit
+                    .reads_missing
+                    .get_or_insert("a path refusal that the plug-in may have caught".into());
+            }
             None => {}
+            Some(_) => {}
         }
         read
     }
@@ -2079,6 +2090,11 @@ impl<'t> Entry<'t> {
             }
             then(&mut scoper, e)
         });
+        if scoper.refused_path() {
+            self.admit
+                .reads_missing
+                .get_or_insert("a path refusal that the plug-in may have caught".into());
+        }
         self.admit.asked_outside.extend(scoper.asked_outside());
         // (what was looked at on the way is no group's read, whether or not the term uses it, and whether or not it was refused)
         self.admit.looked_at.absorb(scoper.looked_at());

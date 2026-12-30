@@ -322,6 +322,7 @@ impl Plugin for Asker {
                 "Ask.Home.Unfolds",
                 "Ask.BesideUnfolds",
                 "Ask.BesideBlock",
+                "Ask.C117",
             ],
             name,
         ))
@@ -371,6 +372,7 @@ impl Plugin for Asker {
             "Ask.Shut" | "Ask.Leaves" | "Ask.Hidden" | "Ask.Block" => built("x", &["D", "M"]),
             "Ask.Con" => built(CON, &["M"]),
             "Ask.ByPath" => built(BY_PATH, &["M"]),
+            "Ask.C117" => built("x\nId N Gone.m Gone.m\nId N z z", &["M", "User.Gone"]),
             "Ask.BothWays" => built(BY_PATH, &["M", "Ask.Mid"]),
             "Ask.Projects" => built(PROJECTS, &["M"]),
             // (the module that it brings is for itself and the modules below it)
@@ -451,6 +453,38 @@ impl Plugin for Asker {
         mut names: NameTable<'_, 't>,
     ) -> Result<(), Refusal> {
         if ["Ask.Syn", "Ask.Walk", "Ask.Home.Syn"].contains(&name) {
+            return Ok(());
+        }
+        if name == "Ask.C117" {
+            let path = m
+                .named("User.Gone", &nm("m"))
+                .first()
+                .map(|row| crate::session::entry::LentPath {
+                    behind: None,
+                    names: vec![nm("Gone"), nm("m")],
+                    means: crate::session::entry::Lent::Global(row.global),
+                    fields: Vec::new(),
+                })
+                .into_iter()
+                .collect();
+            let scope = GuestScope {
+                uses: super::leaves(&["M.{N, z}"]),
+                paths: path,
+                ..Default::default()
+            };
+            let mut g = m.builder().group(&[], &[]);
+            let src = m.written(0).to_string();
+            let stated = match m.term(
+                &mut names,
+                &mut g,
+                place(&src, "Id N Gone.m Gone.m"),
+                &scope,
+            ) {
+                Ok(ty) => ty,
+                Err(_) => m.term(&mut names, &mut g, place(&src, "Id N z z"), &scope)?,
+            };
+            let x = names.name(&nm("x"), Span::new(0, 1))?;
+            m.submit(&names, &g.axiom(x, stated)?);
             return Ok(());
         }
         let id = |m: &mut Filling<'_, 't>, module: &str, n: &str| m.named(module, &nm(n))[0].global;
@@ -764,7 +798,17 @@ fn over(
     session_wanted: bool,
     edited: bool,
 ) -> Seen {
-    let dir = dir.to_path_buf();
+    over_with_cache(Some(dir), files, watched, session_wanted, edited)
+}
+
+fn over_with_cache(
+    dir: Option<&std::path::Path>,
+    files: &[(&str, String)],
+    watched: &str,
+    session_wanted: bool,
+    edited: bool,
+) -> Seen {
+    let dir = dir.map(std::path::Path::to_path_buf);
     let files: Vec<(String, String)> =
         (files.iter().map(|(n, s)| (n.to_string(), s.clone()))).collect();
     let watched = watched.to_string();
@@ -775,7 +819,7 @@ fn over(
             files.into_iter().chain(texts(edited)),
         )));
         let opts = CheckOptions {
-            cache: Some(Cache { dir, threads: 0 }),
+            cache: dir.map(|dir| Cache { dir, threads: 0 }),
             session_wanted,
             ..CheckOptions::on(stack)
         };
@@ -802,6 +846,150 @@ fn over(
     });
     OPENED.with_borrow_mut(|all| all.extend(opened));
     (a, b, c)
+}
+
+/// A small name-based print of the kernel terms used by this test; `TmId`s depend on cache allocation order.
+fn kernel_term(globals: &antt_terms::globals::Globals, id: antt_terms::syntax::TmId) -> String {
+    match globals.terms().get(id) {
+        antt_terms::syntax::Tm::Def(def, levels) => format!(
+            "{}[{} levels]",
+            globals.def(def).expect("an admitted definition").name,
+            levels.len()
+        ),
+        antt_terms::syntax::Tm::DataTy(sort, levels) => format!(
+            "{}[{} levels]",
+            globals
+                .data(sort.data)
+                .expect("an admitted data declaration")
+                .sorts[sort.sort as usize]
+                .name,
+            levels.len()
+        ),
+        antt_terms::syntax::Tm::Con(con, args) => {
+            let name = &globals
+                .data(con.data)
+                .expect("an admitted data declaration")
+                .cons[con.con as usize]
+                .name;
+            let arguments = (0..args.len())
+                .map(|index| kernel_term(globals, globals.terms().arg(args, index)))
+                .collect::<Vec<_>>();
+            format!("{name}({})", arguments.join(", "))
+        }
+        antt_terms::syntax::Tm::App(function, argument) => format!(
+            "({} {})",
+            kernel_term(globals, function),
+            kernel_term(globals, argument)
+        ),
+        other => format!("{other:?}"),
+    }
+}
+
+/// What a successful checked `y` states and assumes, including whether the checked file says it is an axiom.
+#[derive(Debug, PartialEq, Eq, Clone)]
+struct Observed {
+    forwarded: Option<String>,
+    statement: String,
+    lent_statement: String,
+    declaration: (String, bool),
+    lent_declaration: (String, bool),
+    axioms: Vec<String>,
+    rests_on: Vec<String>,
+}
+
+/// One check of `User`, with a cache when `dir` is present.
+fn observe(dir: Option<&std::path::Path>, files: &[(String, String)], edited: bool) -> Observed {
+    let files = files.to_vec();
+    let cache_dir = dir.map(std::path::Path::to_path_buf);
+    antt_terms::with_large_stack(move |stack| {
+        let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(Looker), Arc::new(Asker { edited })];
+        let plugins = Plugins::new(plugins).expect("a root each");
+        let inner = Box::new(MemoryModules(Map::from_iter(
+            files.into_iter().chain(texts(edited)),
+        )));
+        let opts = CheckOptions {
+            cache: cache_dir.map(|dir| Cache { dir, threads: 0 }),
+            axioms: crate::session::AcceptedAxioms::Only(vec![
+                "User.y".to_string(),
+                "Ask.C117.x".to_string(),
+            ]),
+            session_wanted: true,
+            ..CheckOptions::on(stack)
+        };
+        let c = check_modules(
+            &["User".to_string(), "Ask.C117".to_string()],
+            &mut WithPlugins::new(inner, plugins).expect("each root is a library"),
+            opts,
+        )
+        .expect("the session opens");
+        assert_eq!(
+            c.module("User").expect("the module is reported").verdict(),
+            crate::session::Verdict::AcceptedWithAxioms,
+            "the fallback axiom is admitted: {:?}; modules {:?}; unusable {:?}",
+            c.module("User")
+                .expect("the module is reported")
+                .decls
+                .iter()
+                .flat_map(|it| &it.errors)
+                .map(|it| it.message.finding().to_string())
+                .collect::<Vec<_>>(),
+            c.modules
+                .iter()
+                .map(|module| (
+                    &module.name,
+                    module.verdict(),
+                    module
+                        .decls
+                        .iter()
+                        .flat_map(|it| &it.errors)
+                        .map(|it| it.message.finding().to_string())
+                        .collect::<Vec<_>>()
+                ))
+                .collect::<Vec<_>>(),
+            c.unusable
+        );
+        let declaration = c
+            .module("User")
+            .expect("the module is reported")
+            .decls
+            .iter()
+            .find(|it| it.name == "y")
+            .expect("the selected declaration");
+        let definition = c
+            .globals
+            .lookup("User.y")
+            .and_then(|id| c.globals.def(id))
+            .expect("the selected kernel declaration");
+        let lent_declaration = c
+            .module("Ask.C117")
+            .expect("the host-lent module is reported")
+            .decls
+            .iter()
+            .find(|it| it.name == "x")
+            .expect("the host-lent axiom");
+        let lent_definition = c
+            .globals
+            .lookup("Ask.C117.x")
+            .and_then(|id| c.globals.def(id))
+            .expect("the host-lent kernel declaration");
+        Observed {
+            forwarded: c.globals.lookup("User.Gone.m").map(|_| {
+                super::computes_to(&c, "User.Gone", "m").expect("the forwarded definition computes")
+            }),
+            statement: kernel_term(&c.globals, definition.ty),
+            lent_statement: kernel_term(&c.globals, lent_definition.ty),
+            declaration: (declaration.status.name().to_string(), declaration.assumed),
+            lent_declaration: (
+                lent_declaration.status.name().to_string(),
+                lent_declaration.assumed,
+            ),
+            axioms: (c.axioms()).into_iter().map(|it| it.whole_name()).collect(),
+            rests_on: (c.axioms_rested_on())
+                .into_iter()
+                .map(|it| format!("{it:?}"))
+                .collect(),
+        }
+    })
 }
 
 thread_local! {
@@ -1461,19 +1649,69 @@ fn a_path_read_only_after_a_refusal_for_want_of_a_module_closes_no_cycle() {
     );
 }
 
-/// A path that cannot be had, whose refusal a plug-in catches: `B` is private to `A`, so the plug-in falls back on its second term, and the text is
-/// accepted. Its checked file leaves the module off the `imports-written` line, so the next check takes the file: the edge fails now as it
-/// failed then. Once `mod B` is `pub` the path can be had, which no recorded read sees. The file is refused for it, and the check over the
-/// cache says what a check from nothing says (`DepGraph::lost_mention`).
+/// A private module is denied to a plug-in fallback. Publishing it later invalidates the cached refusal and selects the file.
 #[test]
-fn a_path_that_a_plugin_saw_refused_refuses_the_file_once_it_can_be_had() {
+fn a_private_path_cannot_be_replaced_by_a_plugin_fallback() {
     let m = one_field();
-    let user =
-        "from Sample.Syn2 use syntax ⟦◌⟧\nfrom M use N, z\n\nabbrev pub y : N\ny = ⟦A.B.x | z⟧\n";
+    let user = "from Sample.Syn2 use syntax ⟦◌⟧\nuse A\nfrom M use N, z\n\nabbrev pub y : N\ny = ⟦A.B.x | z⟧\n";
     let b = "from M use N, z, s\n\nabbrev pub x : N\nx = s z\n";
-    let more = [("A", "mod B\n", "pub mod B\n"), ("A.B", b, b)];
-    // (`run`, beneath `held`, holds that the second check takes `User` from its file)
-    held("caught-path", "User", user, (&m, &m), &more);
+    let base = std::env::temp_dir().join(format!("antt-c117-private-{}", std::process::id()));
+    for session_wanted in [true, false] {
+        let _ = std::fs::remove_dir_all(&base);
+        let private = [
+            ("User", user.to_string()),
+            ("M", m.clone()),
+            ("A", "mod B\n".to_string()),
+            ("A.B", b.to_string()),
+        ];
+        let refused = over(&base, &private, "User", session_wanted, false);
+        let refused_uncached = over_with_cache(None, &private, "User", session_wanted, false);
+        assert!(
+            !refused.0,
+            "a private required path is refused: {refused:?}"
+        );
+        assert!(
+            !refused.2.is_empty(),
+            "the refusal has a reason: {refused:?}"
+        );
+        assert!(
+            refused.2.contains("private"),
+            "the path is private: {refused:?}"
+        );
+        assert_eq!(refused.0, refused_uncached.0, "private path without cache");
+        assert_eq!(refused.2, refused_uncached.2, "private path without cache");
+
+        let public = [
+            ("User", user.to_string()),
+            ("M", m.clone()),
+            ("A", "pub mod B\n".to_string()),
+            ("A.B", b.to_string()),
+        ];
+        let warm_after_edit = over(&base, &public, "User", session_wanted, false);
+        let fresh_after_edit = over(&base.join("fresh"), &public, "User", session_wanted, false);
+        let uncached_after_edit = over_with_cache(None, &public, "User", session_wanted, false);
+        assert!(
+            warm_after_edit.0,
+            "the published path is accepted: {warm_after_edit:?}"
+        );
+        assert_eq!(
+            warm_after_edit.0, fresh_after_edit.0,
+            "fresh after visibility edit"
+        );
+        assert_eq!(
+            warm_after_edit.2, fresh_after_edit.2,
+            "fresh after visibility edit"
+        );
+        assert_eq!(
+            warm_after_edit.0, uncached_after_edit.0,
+            "uncached after visibility edit"
+        );
+        assert_eq!(
+            warm_after_edit.2, uncached_after_edit.2,
+            "uncached after visibility edit"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A plug-in asks for the table of a module that the text brings under a name ([`Scope::export`]). The text never writes that name, and the line is
@@ -2565,4 +2803,588 @@ fn a_missing_name_in_a_header_holds_no_table_behind_the_one_asked() {
     let _ = std::fs::remove_dir_all(&cache.dir);
     let head = crate::artifact::Header::parse(&file).expect("a head");
     assert!(head.saw.is_empty(), "{:?}", head.saw);
+}
+
+/// A plug-in fallback cycle is cut at one edge in either root order, and a warm check after an edit agrees with a fresh check.
+/// The cycle-order control is ported from 0xSufi's `antt/crates/antt-elab/src/tests/plugin_looks.rs` at commit `e39971ac46cfc1343d0d35c190074ad9567c1e06`.
+#[test]
+fn c117_a_cycle_of_two_fall_backs_is_cut_at_one_edge_on_every_road() {
+    let m = one_field();
+    let ask = |own: &str, other: &str, names: &str, second: &str| {
+        format!(
+            "from Sample.Syn2 use syntax ⟦◌⟧\nfrom M use {names}\n\nabbrev pub {own} : N\n{own} = ⟦{other} | {second}⟧\n"
+        )
+    };
+    let p1 = ask("p", "Q.q", "N, z", "z");
+    let q1 = ask("q", "P.p", "N, z, s", "s z");
+    let p0 = "from M use N, z\n\nabbrev pub p : N\np = z\n".to_string();
+    let q0 = "from M use N, z, s\n\nabbrev pub q : N\nq = s z\n".to_string();
+    let user = |first: &str, second: &str, y: &str| {
+        format!(
+            "from {first} use {}\nfrom {second} use {}\nfrom M use N\n\nabbrev pub y : N\ny = {y}\n",
+            first.to_lowercase(),
+            second.to_lowercase()
+        )
+    };
+    let base = std::env::temp_dir().join(format!("antt-c117-{}", std::process::id()));
+    let files = |user: &str, p: &str, q: &str| {
+        [
+            ("User", user.to_string()),
+            ("M", m.clone()),
+            ("P", p.to_string()),
+            ("Q", q.to_string()),
+        ]
+    };
+    for (first, second) in [("P", "Q"), ("Q", "P")] {
+        for y in ["p", "q"] {
+            let _ = std::fs::remove_dir_all(&base);
+            let seen = over(
+                &base,
+                &files(&user(first, second, y), &p1, &q1),
+                "User",
+                true,
+                false,
+            );
+            assert_eq!(
+                seen,
+                (true, false, "M.s M.z".to_string()),
+                "{first} {second} {y}"
+            );
+        }
+    }
+    for (before, after) in [((&p0, &q1), (&p1, &q1)), ((&p1, &q0), (&p1, &q1))] {
+        for y in ["p", "q"] {
+            for session in [true, false] {
+                let _ = std::fs::remove_dir_all(&base);
+                let (warm, fresh_before, fresh_cycle, fresh_reopened) = (
+                    base.join("warm"),
+                    base.join("fresh-before"),
+                    base.join("fresh-cycle"),
+                    base.join("fresh-reopened"),
+                );
+                let text = user("P", "Q", y);
+                let before_over_cache = over(
+                    &warm,
+                    &files(&text, before.0, before.1),
+                    "User",
+                    session,
+                    false,
+                );
+                let before_from_scratch = over(
+                    &fresh_before,
+                    &files(&text, before.0, before.1),
+                    "User",
+                    session,
+                    false,
+                );
+                assert_eq!(
+                    before_over_cache.0, before_from_scratch.0,
+                    "before {y} {session}"
+                );
+                assert_eq!(
+                    before_over_cache.2, before_from_scratch.2,
+                    "before {y} {session}"
+                );
+                let over_the_cache = over(
+                    &warm,
+                    &files(&text, after.0, after.1),
+                    "User",
+                    session,
+                    false,
+                );
+                let from_scratch = over(
+                    &fresh_cycle,
+                    &files(&text, after.0, after.1),
+                    "User",
+                    session,
+                    false,
+                );
+                assert_eq!(over_the_cache.0, from_scratch.0, "{y} {session}");
+                assert_eq!(over_the_cache.2, from_scratch.2, "{y} {session}");
+                let reopened = over(
+                    &warm,
+                    &files(&text, before.0, before.1),
+                    "User",
+                    session,
+                    false,
+                );
+                let reopened_from_scratch = over(
+                    &fresh_reopened,
+                    &files(&text, before.0, before.1),
+                    "User",
+                    session,
+                    false,
+                );
+                assert_eq!(
+                    reopened.0, reopened_from_scratch.0,
+                    "reopened {y} {session}"
+                );
+                assert_eq!(
+                    reopened.2, reopened_from_scratch.2,
+                    "reopened {y} {session}"
+                );
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A required cycle cannot be replaced by a plug-in fallback, and both import orders report the same cycle.
+#[test]
+fn c117_a_required_cycle_is_refused_for_the_same_reason_in_both_root_orders() {
+    let m = one_field();
+    let ask = |own: &str, other: &str, names: &str, second: &str| {
+        format!(
+            "from Sample.Syn2 use syntax ⟦◌⟧\nfrom M use {names}\n\nabbrev pub {own} : N\n{own} = ⟦{other} | {second}⟧\n"
+        )
+    };
+    let p = ask("p", "Q.q", "N, z", "z");
+    let q = ask("q", "P.p", "N, z, s", "missing");
+    let q_repaired = "from M use N, z, s\n\nabbrev pub q : N\nq = s z\n";
+    let base = std::env::temp_dir().join(format!("antt-c117-required-{}", std::process::id()));
+    for session_wanted in [true, false] {
+        let mut reasons = Vec::new();
+        let mut repaired = Vec::new();
+        for (first, second) in [("P", "Q"), ("Q", "P")] {
+            let _ = std::fs::remove_dir_all(&base);
+            let user = format!(
+                "from {first} use {}\nfrom {second} use {}\nfrom M use N\n\nabbrev pub y : N\ny = p\n",
+                first.to_lowercase(),
+                second.to_lowercase()
+            );
+            let files = [
+                ("User", user),
+                ("M", m.clone()),
+                ("P", p.clone()),
+                ("Q", q.clone()),
+            ];
+            let seen = over(&base, &files, "User", session_wanted, false);
+            let uncached = over_with_cache(None, &files, "User", session_wanted, false);
+            assert!(!seen.0, "{first} then {second}: {seen:?}");
+            assert!(
+                !seen.2.is_empty(),
+                "the rejected cycle has a reason: {seen:?}"
+            );
+            assert_eq!(uncached.0, seen.0, "disabled cache: {first} then {second}");
+            assert_eq!(uncached.2, seen.2, "disabled cache: {first} then {second}");
+            reasons.push(seen.2);
+
+            let fixed_files = [
+                ("User", files[0].1.clone()),
+                ("M", files[1].1.clone()),
+                ("P", files[2].1.clone()),
+                ("Q", q_repaired.to_string()),
+            ];
+            let warm_after_edit = over(&base, &fixed_files, "User", session_wanted, false);
+            let fresh_after_edit = over(
+                &base.join("fresh"),
+                &fixed_files,
+                "User",
+                session_wanted,
+                false,
+            );
+            let uncached_after_edit =
+                over_with_cache(None, &fixed_files, "User", session_wanted, false);
+            assert!(
+                warm_after_edit.0,
+                "repaired required path: {warm_after_edit:?}"
+            );
+            if session_wanted {
+                assert_eq!(
+                    warm_after_edit.2, "M.s M.z",
+                    "the repaired path has the expected selected value"
+                );
+            }
+            assert_eq!(warm_after_edit.0, fresh_after_edit.0, "fresh after edit");
+            assert_eq!(warm_after_edit.2, fresh_after_edit.2, "fresh after edit");
+            assert_eq!(
+                warm_after_edit.0, uncached_after_edit.0,
+                "uncached after edit"
+            );
+            assert_eq!(
+                warm_after_edit.2, uncached_after_edit.2,
+                "uncached after edit"
+            );
+            repaired.push(warm_after_edit);
+        }
+        assert_eq!(reasons[0], reasons[1], "session wanted: {session_wanted}");
+        assert_eq!(
+            repaired[0].0, repaired[1].0,
+            "edited root order: {session_wanted}"
+        );
+        assert_eq!(
+            repaired[0].2, repaired[1].2,
+            "edited root order: {session_wanted}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// An absent name is a valid fallback; a cached fallback is revisited when the dotted or flat name appears between checks.
+#[test]
+fn c117_a_missing_path_cannot_keep_a_stale_fallback_over_the_cache() {
+    let m = one_field();
+    let p =
+        "from Sample.Syn2 use syntax ⟦◌⟧\nfrom M use N, z\n\nabbrev pub p : N\np = ⟦Gone.m | z⟧\n";
+    let q = "from M use N, z, s\n\nabbrev pub q : N\nq = s z\n";
+    let gone_before = "from M use N, z, s\n";
+    let gone = "from M use N, z, s\n\nabbrev pub m : N\nm = s z\n";
+    let user = |first: &str, second: &str, path: &str| {
+        format!(
+            "from Sample.Syn2 use syntax ⟦◌⟧\npub mod Gone\nfrom {first} use {}\nfrom {second} use {}\nfrom M use N, z\nfrom Gone use *\n\naxiom pub y : Id N ⟦{path} | z⟧ ⟦{path} | z⟧\n",
+            first.to_lowercase(),
+            second.to_lowercase()
+        )
+    };
+    let base = std::env::temp_dir().join(format!("antt-c117-missing-{}", std::process::id()));
+    let mut routes = Vec::new();
+    for path in ["Gone.m", "m"] {
+        let mut outcomes = Vec::new();
+        for (first, second) in [("P", "Q"), ("Q", "P")] {
+            let _ = std::fs::remove_dir_all(&base);
+            let warm = base.join("warm");
+            let fresh = base.join("fresh");
+            let text = user(first, second, path);
+            let before = vec![
+                ("User".to_string(), text.clone()),
+                ("M".to_string(), m.clone()),
+                ("P".to_string(), p.to_string()),
+                ("Q".to_string(), q.to_string()),
+                ("User.Gone".to_string(), gone_before.to_string()),
+            ];
+            let mut after = before.clone();
+            after.pop();
+            after.push(("User.Gone".to_string(), gone.to_string()));
+            let cold = observe(Some(&warm), &before, false);
+            let default_file = std::fs::read(
+                Cache {
+                    dir: warm.clone(),
+                    threads: 0,
+                }
+                .path_of("User"),
+            )
+            .expect("the optional fallback has a checked file");
+            let default_header = crate::artifact::Header::parse(&default_file)
+                .expect("the optional fallback has a checked header");
+            let recorded = match path {
+                "Gone.m" => default_header
+                    .paths
+                    .iter()
+                    .any(|observed| observed.names == path),
+                "m" => default_header.stated.imports.iter().any(|seen| {
+                    seen.module == "User.Gone" && seen.tables.iter().any(|table| table.is_some())
+                }),
+                _ => false,
+            };
+            assert!(
+                recorded,
+                "the failed path is a recorded observation: {default_header:?}"
+            );
+            let uncached_default = observe(None, &before, false);
+            let over_the_cache = observe(Some(&warm), &after, false);
+            let from_scratch = observe(Some(&fresh), &after, false);
+            let no_cache = observe(None, &after, false);
+            assert_eq!(
+                cold, uncached_default,
+                "the optional default remains available for {path}"
+            );
+            assert_eq!(
+                cold.statement, cold.lent_statement,
+                "regular and lent defaults for {path}"
+            );
+            assert_eq!(
+                cold.declaration, cold.lent_declaration,
+                "regular and lent declaration status/assumptions for {path}"
+            );
+            assert_ne!(
+                over_the_cache.statement, cold.statement,
+                "{first} {second} {path}"
+            );
+            assert_eq!(
+                over_the_cache.statement, over_the_cache.lent_statement,
+                "regular and lent selected terms for {first} {second} {path}"
+            );
+            assert_eq!(
+                over_the_cache.declaration, over_the_cache.lent_declaration,
+                "regular and lent declaration status/assumptions for {first} {second} {path}"
+            );
+            assert_eq!(over_the_cache, from_scratch, "{first} {second} {path}");
+            assert_eq!(no_cache, from_scratch, "{first} {second} {path}");
+            outcomes.push(from_scratch);
+        }
+        assert_eq!(outcomes[0], outcomes[1], "root order for {path}");
+        routes.push(outcomes[0].clone());
+    }
+    assert_eq!(
+        routes[0], routes[1],
+        "qualified and flat names select the same declaration"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A plug-in fallback cycle has one axiom meaning across names, source routes, and cache states.
+#[test]
+fn c117_a_fallback_cycle_keeps_axiom_meaning_across_flat_lent_and_cache_routes() {
+    let m = one_field();
+    let p0 = "from M use N, z, s\n\nabbrev pub p : N\np = s (s z)\n";
+    let p1 =
+        "from Sample.Syn2 use syntax ⟦◌⟧\nfrom M use N, z\n\nabbrev pub p : N\np = ⟦Q.q | z⟧\n";
+    let q1 = "from Sample.Syn2 use syntax ⟦◌⟧\nfrom M use N, z, s\n\nabbrev pub q : N\nq = ⟦P.p | s z⟧\n";
+    let gone = "from M use N\nfrom P use p\n\nabbrev pub m : N\nm = p\n";
+    let user = |first: &str, second: &str, path: &str| {
+        format!(
+            "from Sample.Syn2 use syntax ⟦◌⟧\npub mod Gone\nfrom {first} use {}\nfrom {second} use {}\nfrom M use N, z\nfrom Gone use *\n\naxiom pub y : Id N ⟦{path} | z⟧ ⟦{path} | z⟧\n",
+            first.to_lowercase(),
+            second.to_lowercase()
+        )
+    };
+    let files = |user: &str, p: &str, q: &str| {
+        vec![
+            ("User".to_string(), user.to_string()),
+            ("M".to_string(), m.clone()),
+            ("P".to_string(), p.to_string()),
+            ("Q".to_string(), q.to_string()),
+            ("User.Gone".to_string(), gone.to_string()),
+        ]
+    };
+    let base = std::env::temp_dir().join(format!("antt-c117-cycle-routes-{}", std::process::id()));
+    let mut by_path = Vec::new();
+    for path in ["Gone.m", "m"] {
+        let mut by_order = Vec::new();
+        for (first, second) in [("P", "Q"), ("Q", "P")] {
+            let _ = std::fs::remove_dir_all(&base);
+            let text = user(first, second, path);
+            let before = files(&text, p0, q1);
+            let cyclic = files(&text, p1, q1);
+            let warm = base.join("warm");
+            let fresh_before = base.join("fresh-before");
+            let fresh_cycle = base.join("fresh-cycle");
+            let fresh_reopened = base.join("fresh-reopened");
+
+            let before_warm = observe(Some(&warm), &before, false);
+            let before_fresh = observe(Some(&fresh_before), &before, false);
+            let before_uncached = observe(None, &before, false);
+            assert_eq!(
+                before_warm, before_fresh,
+                "before fresh {first} {second} {path}"
+            );
+            assert_eq!(
+                before_warm, before_uncached,
+                "before uncached {first} {second} {path}"
+            );
+            assert_eq!(
+                before_warm.statement, before_warm.lent_statement,
+                "regular and lent statements before the cycle"
+            );
+            assert_eq!(
+                before_warm.declaration, before_warm.lent_declaration,
+                "regular and lent declaration status before the cycle"
+            );
+            let before_reused = observe(Some(&warm), &before, false);
+            assert_eq!(
+                before_warm, before_reused,
+                "warm reuse {first} {second} {path}"
+            );
+
+            let cycle_warm = observe(Some(&warm), &cyclic, false);
+            let cycle_fresh = observe(Some(&fresh_cycle), &cyclic, false);
+            let cycle_uncached = observe(None, &cyclic, false);
+            let cycle_reused = observe(Some(&warm), &cyclic, false);
+            assert_eq!(
+                cycle_warm, cycle_fresh,
+                "cycle fresh {first} {second} {path}"
+            );
+            assert_eq!(
+                cycle_warm, cycle_reused,
+                "cycle reused {first} {second} {path}"
+            );
+            assert_eq!(
+                cycle_warm, cycle_uncached,
+                "cycle uncached {first} {second} {path}"
+            );
+            assert_ne!(
+                before_warm.forwarded, cycle_warm.forwarded,
+                "the cycle edit changes what the selected name computes to {first} {second} {path}"
+            );
+            assert_eq!(
+                cycle_warm.statement, cycle_warm.lent_statement,
+                "regular and lent statements in the cycle"
+            );
+            assert_eq!(
+                cycle_warm.declaration, cycle_warm.lent_declaration,
+                "regular and lent declaration status in the cycle"
+            );
+            assert!(cycle_warm.axioms.iter().any(|name| name == "User.y"));
+            assert!(cycle_warm.axioms.iter().any(|name| name == "Ask.C117.x"));
+
+            let reopened = observe(Some(&warm), &before, false);
+            let reopened_fresh = observe(Some(&fresh_reopened), &before, false);
+            assert_eq!(
+                reopened, reopened_fresh,
+                "reopened fresh {first} {second} {path}"
+            );
+            assert_eq!(
+                reopened, before_uncached,
+                "reopened uncached {first} {second} {path}"
+            );
+            by_order.push(cycle_warm);
+        }
+        assert_eq!(by_order[0], by_order[1], "root order for {path}");
+        by_path.push(by_order[0].clone());
+    }
+    assert_eq!(by_path[0], by_path[1], "dotted and flat fallback names");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A host Entry lends the same global through a path and through its ordinary module name.
+#[test]
+fn c117_entry_preserves_fallback_axiom_across_lent_path() {
+    let m = one_field();
+    let p = "from Sample.Syn2 use syntax ⟦◌⟧\nfrom M use N, z\n\nabbrev pub p : N\np = ⟦Q.q | z⟧\n";
+    let q = "from Sample.Syn2 use syntax ⟦◌⟧\nfrom M use N, z, s\n\nabbrev pub q : N\nq = ⟦P.p | s z⟧\n";
+    let check = |first: &str, second: &str| {
+        let files = [
+            ("M".to_string(), m.clone()),
+            ("P".to_string(), p.to_string()),
+            ("Q".to_string(), q.to_string()),
+            ("Sample.Syn2".to_string(), "from M use N\n".to_string()),
+        ];
+        let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(Looker)];
+        let mut resolve = WithPlugins::new(
+            Box::new(MemoryModules(Map::from_iter(files))),
+            Plugins::new(plugins).expect("one plug-in root"),
+        )
+        .expect("the host resolver has one plug-in root");
+        let options = CheckOptions {
+            axioms: crate::session::AcceptedAxioms::Only(
+                ["Host.regular", "Host.lent"].map(str::to_string).to_vec(),
+            ),
+            ..CheckOptions::on(antt_terms::StackBudget::UNLIMITED)
+        };
+        let imports = [
+            crate::session::entry::ImportLine::new("M", Span::default()),
+            crate::session::entry::ImportLine::new(first, Span::default()),
+            crate::session::entry::ImportLine::new(second, Span::default()),
+            crate::session::entry::ImportLine::new("Sample.Syn2", Span::default()),
+        ];
+        let mut entry = crate::session::entry::Entry::open("Host", &imports, &mut resolve, options)
+            .expect("the Entry opens over both roots and the syntax plug-in");
+        for (line, result) in entry.imports() {
+            if let Err(why) = result {
+                panic!("could not import {}: {why}", line.module);
+            }
+        }
+        let p_id = entry.named("P", &nm("p"))[0].global;
+        let scope = GuestScope {
+            uses: super::leaves(&["M.{N, z, s}", "P", "Q", "Sample.Syn2.{syntax ⟦◌⟧}"]),
+            paths: vec![crate::session::entry::LentPath {
+                behind: None,
+                names: vec![nm("Guest"), nm("value")],
+                means: crate::session::entry::Lent::Global(p_id),
+                fields: Vec::new(),
+            }],
+            ..GuestScope::default()
+        };
+
+        let regular_src = "regular : Id N ⟦P.p | z⟧ ⟦P.p | z⟧";
+        let mut regular_names = NameTable::unbranded(regular_src);
+        let mut regular_builder = entry.builder();
+        let mut regular_group = regular_builder.group(&[], &[]);
+        let regular_at = regular_src.find("Id N").expect("the type begins");
+        let regular_type = entry
+            .term(
+                &mut regular_names,
+                &mut regular_group,
+                Span::new(regular_at, regular_src.len()),
+                &scope,
+            )
+            .expect("the normal path is in scope");
+        let regular_name = regular_names
+            .name(&nm("regular"), Span::new(0, 7))
+            .expect("the first axiom name");
+        let regular_axiom = regular_group
+            .axiom(regular_name, regular_type)
+            .expect("the normal-path axiom closes");
+        entry.submit(&regular_names, &regular_axiom);
+
+        let lent_src = "lent : Id N ⟦Guest.value | z⟧ ⟦Guest.value | z⟧";
+        let mut lent_names = NameTable::unbranded(lent_src);
+        let mut lent_builder = entry.builder();
+        let mut lent_group = lent_builder.group(&[], &[]);
+        let lent_at = lent_src.find("Id N").expect("the type begins");
+        let lent_type = entry
+            .term(
+                &mut lent_names,
+                &mut lent_group,
+                Span::new(lent_at, lent_src.len()),
+                &scope,
+            )
+            .expect("the host-lent path is in scope");
+        let lent_name = lent_names
+            .name(&nm("lent"), Span::new(0, 4))
+            .expect("the second axiom name");
+        let lent_axiom = lent_group
+            .axiom(lent_name, lent_type)
+            .expect("the lent-path axiom closes");
+        entry.submit(&lent_names, &lent_axiom);
+
+        let finished = entry.finish(&lent_names);
+        assert!(
+            finished.report.not_accepted.is_empty(),
+            "{:?}",
+            finished.report.not_accepted
+        );
+        assert_eq!(finished.report.decls.len(), 2);
+        assert!(
+            finished.report.decls.iter().all(|it| it.errors.is_empty()),
+            "{:?}",
+            finished.report.decls
+        );
+        let statement = |name: &str| {
+            let definition = finished
+                .globals
+                .lookup(name)
+                .and_then(|id| finished.globals.def(id))
+                .unwrap_or_else(|| panic!("the entry declares {name}"));
+            kernel_term(&finished.globals, definition.ty)
+        };
+        let declaration = |name: &str| {
+            let declaration = finished
+                .report
+                .decls
+                .iter()
+                .find(|it| it.name == name)
+                .unwrap_or_else(|| panic!("the report has {name}"));
+            (declaration.status.name().to_string(), declaration.assumed)
+        };
+        Observed {
+            forwarded: None,
+            statement: statement("Host.regular"),
+            lent_statement: statement("Host.lent"),
+            declaration: declaration("regular"),
+            lent_declaration: declaration("lent"),
+            axioms: finished.axioms().iter().map(|it| it.whole_name()).collect(),
+            rests_on: finished
+                .axioms_rested_on()
+                .iter()
+                .map(|it| format!("{it:?}"))
+                .collect(),
+        }
+    };
+    let forward = check("P", "Q");
+    assert_eq!(
+        forward.statement, forward.lent_statement,
+        "regular and lent path meaning"
+    );
+    assert_eq!(
+        forward.declaration, forward.lent_declaration,
+        "regular and lent declaration"
+    );
+    assert!(forward.axioms.iter().any(|name| name == "Host.regular"));
+    assert!(forward.axioms.iter().any(|name| name == "Host.lent"));
+    let reverse = check("Q", "P");
+    assert_eq!(
+        forward, reverse,
+        "import order preserves the Entry axiom meaning"
+    );
 }

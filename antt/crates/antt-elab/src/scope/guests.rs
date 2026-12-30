@@ -277,11 +277,23 @@ impl<'a, 't> Scoper<'a, 't> {
     /// is called unused. A refusal that says nothing of the text is not the plug-in's to drop ([`crate::plugin::Refusal::sticks`]). At a limit the check may have more
     /// stack left than this reading had, and so read further, so the reading counts as cut short ([`Scoper::met_a_limit`]), in a probe's contents too.
     pub(crate) fn a_plugin_was_refused(&mut self, refusal: Option<&crate::plugin::Refusal>) {
-        if let Some(refusal) = refusal.filter(|it| it.sticks()) {
+        if let Some(refusal) = refusal {
+            self.recheck_on_refusal |= refusal.needs_recheck();
+        }
+        // An incomplete part or a stopped module already stops the whole
+        // file in asked_in_vain. Rejecting a single declaration here
+        // would hide that cause and suggest it can be checked in isolation.
+        if let Some(refusal) = refusal
+            .filter(|it| it.sticks() || (it.bars_fallback() && !self.asked.went_on_in_vain()))
+        {
             self.at_a_limit |= refusal.kind == ScopeErrorKind::ResourceLimit;
             self.sticks.get_or_insert_with(|| refusal.clone().into());
         }
         self.uses.unread.set(true);
+    }
+
+    pub(crate) fn refused_path(&self) -> bool {
+        self.recheck_on_refusal
     }
 
     fn read_a_plugins_term(&mut self, at: Span) -> Result<Node, crate::plugin::Refusal> {

@@ -981,6 +981,83 @@ fn a_checked_file_does_not_outlive_the_tree_or_the_dependencies() {
     warm();
 }
 
+/// A plug-in host can lend identical source through memory and file routes; both select the same declaration after cache reuse.
+#[test]
+fn identical_host_source_has_one_statement_on_memory_file_and_cache_routes() {
+    use antt_terms::globals::DefBody;
+    const SOURCE: &str =
+        "from M use N, z\n\nabbrev pub choice : N\nchoice = z\n\npub value : N\nvalue = choice\n";
+    const TREE: &[Says] = &[
+        ("Host", Some(&[("Memory", true), ("File", true)]), Nothing),
+        ("Host.Memory", Some(&[]), Text(SOURCE)),
+        ("Host.File", Some(&[]), File(SOURCE, "/host/c117.antt")),
+    ];
+    let m = "pub data N : Type 0 where\n  other : N\n  z : N\n";
+    let base = std::env::temp_dir().join(format!("antt-tree-c117-{}", std::process::id()));
+    let selected = |cache: Option<std::path::PathBuf>, roots: [&str; 2]| {
+        let roots = roots.map(str::to_string);
+        antt_terms::with_large_stack(move |stack| {
+            let files = [("M".to_string(), m.to_string())];
+            let inner = holding(Box::new(MemoryModules(Map::from_iter(files))), &[TREE]);
+            let plugins = Plugins::new(vec![Stated::new("Host", TREE)]).expect("one root");
+            let mut resolve = WithPlugins::new(inner, plugins).expect("the host is one library");
+            let opts = CheckOptions {
+                cache: cache.map(|dir| Cache { dir, threads: 0 }),
+                ..CheckOptions::on(stack)
+            };
+            let checked = check_modules(&roots, &mut resolve, opts).expect("the session opens");
+            assert!(checked.accepted(), "{:?}", checked.modules);
+            let statement = |module: &str| {
+                use antt_terms::syntax::Tm;
+                let definition = |name: &str| {
+                    let qualified = format!("{module}.{name}");
+                    checked
+                        .globals
+                        .lookup(&qualified)
+                        .and_then(|id| checked.globals.def(id))
+                        .unwrap_or_else(|| panic!("no declaration for {qualified}"))
+                };
+                // The public value hides its body. Its transparent alias exposes the
+                // constructor chosen by the same import.
+                let value = definition("value");
+                assert!(matches!(value.body, DefBody::Sealed));
+                let terms = checked.globals.terms();
+                let Tm::SubTy(ty, _, _) = terms.get(value.ty) else {
+                    panic!("expected the sealed type of {module}.value")
+                };
+                let Tm::DataTy(sort, _) = terms.get(ty) else {
+                    panic!("expected a data type for {module}.value")
+                };
+                let choice = definition("choice");
+                assert!(matches!(terms.get(choice.ty), Tm::DataTy(own, _) if own == sort));
+                let DefBody::Checked(body) = choice.body else {
+                    panic!("expected a transparent definition of {module}.choice")
+                };
+                let Tm::Con(con, args) = terms.get(body) else {
+                    panic!("expected a constructor for {module}.choice")
+                };
+                assert_eq!(args.len(), 0);
+                assert_eq!(con.data, sort.data);
+                let data = checked.globals.data(sort.data).expect("the imported type");
+                let ty_name = data.sorts[sort.sort as usize].name.to_string();
+                let con_name = data.cons[con.con as usize].name.to_string();
+                assert_eq!(ty_name, "M.N");
+                assert_eq!(con_name, "M.z");
+                (ty_name, con_name)
+            };
+            (statement("Host.Memory"), statement("Host.File"))
+        })
+    };
+    let _ = std::fs::remove_dir_all(&base);
+    let fresh = selected(Some(base.join("fresh")), ["Host.Memory", "Host.File"]);
+    assert_eq!(fresh.0, fresh.1);
+    let reused = selected(Some(base.join("fresh")), ["Host.File", "Host.Memory"]);
+    assert_eq!(reused, fresh);
+    let uncached = selected(None, ["Host.Memory", "Host.File"]);
+    assert_eq!(uncached, fresh);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A module whose children are given is loaded from the cache like any other, though it brings a child of its own in under the child's
 /// own name: that row is no clash with the child ([`crate::artifact::Stated::row_spellings`]).
 #[test]
