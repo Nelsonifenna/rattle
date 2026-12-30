@@ -1,65 +1,17 @@
 name: Cargo workspaces
 on:
-  pull_request:
-    branches: [main]
-    paths: &inputs
-      - .github/workflows/cargo-workspaces.yml
-      - .github/scripts/cargo-workspaces.sh
-      - .github/scripts/avm-sdk.sh
-      - .github/scripts/pr-results.sh
-      - .github/scripts/pr-base.sh
-      - antt/**/Cargo.toml
-      - antt/Cargo.lock
-      - rattle/bootstrap/image/**/Cargo.toml
-      - rattle/bootstrap/image/**/*.rs
-      - rattle/compiler/antt-facade/src/**/*.rs
-      - tools/contracts/adapters/acki/*/Cargo.toml
-      - tools/contracts/adapters/acki/*/Cargo.lock
-      - tools/contracts/adapters/acki/*/src/**/*.rs
-      - tools/contracts/templates/acki*/Cargo.toml
-      - tools/contracts/templates/acki*/Cargo.lock
-      - tools/contracts/templates/acki*/src/**/*.rs
-  push:
-    branches: [main]
-    paths: *inputs
+  workflow_call:
   workflow_dispatch:
-
-concurrency:
-  group: cargo-workspaces-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   metadata:
-    permissions:
-      contents: read
-      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
-      - id: merge
-        if: github.event_name == 'pull_request'
-        env:
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash .github/scripts/pr-base.sh
-      # pr-results.sh matches this exact step name before reusing a successful job.
-      - name: PR base ${{ steps.merge.outputs.sha }}
-        if: github.event_name == 'pull_request'
-        env:
-          CHECKED_BASE: ${{ steps.merge.outputs.sha }}
-        run: test "$(git rev-parse HEAD^1)" = "$CHECKED_BASE"
-      - name: Find successful PR jobs for this fast-forward
-        id: pr
-        if: github.event_name == 'push' && !github.event.forced
-        env:
-          BASE_SHA: ${{ github.event.before }}
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/pr-results.sh cargo-workspaces.yml
-      - if: steps.pr.outputs.passed != 'metadata'
-        run: bash .github/scripts/cargo-workspaces.sh
+      - run: bash .github/scripts/cargo-workspaces.sh

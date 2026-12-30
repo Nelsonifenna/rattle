@@ -1,22 +1,9 @@
 name: Documentation
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - '**/*.md'
-      - docs/llms.txt
-      - docs/index.html
-      - docs/preview/index.html
-      - docs/rattle.svg
-      - .github/workflows/documentation.yml
-      - tools/ci/src/documentation.rs
+  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: documentation-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
 
 jobs:
   documentation:
@@ -27,20 +14,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 2
-          sparse-checkout: |
-            .github
-            tools/ci
-            skills
-            docs
       - name: Check documentation and embedded examples
-        run: |
-          git diff --check HEAD^1 HEAD -- '*.md' docs/llms.txt
-          cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- documentation
-      - name: Link landing preview
-        env:
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          if ! git diff --quiet HEAD^1 HEAD -- docs/index.html docs/rattle.svg docs/llms.txt 'docs/*.md'; then
-            echo "[Preview landing for #$PR](https://ever-guild.github.io/rattle/preview/?pr=$PR)" >> "$GITHUB_STEP_SUMMARY"
-          fi
+        run: cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- documentation

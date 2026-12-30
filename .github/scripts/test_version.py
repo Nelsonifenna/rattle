@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import unittest
 from pathlib import Path
@@ -32,7 +33,7 @@ class VersionTest(unittest.TestCase):
             with self.subTest(channel=channel, core=core, tag=tag):
                 result = subprocess.run(
                     ["bash", "-euc", script], capture_output=True, text=True,
-                    env={"CHANNEL": channel, "CORE": core, "EXPECTED": tag,
+                    env={"PATH": os.environ["PATH"], "CHANNEL": channel, "CORE": core, "EXPECTED": tag,
                          "SOURCE": "github", "RUN": "", "STAGE1": ""})
                 self.assertEqual(result.returncode, 0 if allowed else 1, result.stderr)
                 if not allowed:
@@ -48,7 +49,7 @@ class VersionTest(unittest.TestCase):
             with self.subTest(candidate=run, channel=channel, source=source, full=full):
                 result = subprocess.run(
                     ["bash", "-euc", script], capture_output=True, text=True,
-                    env={"CHANNEL": channel, "CORE": "1.0.0", "EXPECTED": alpha if channel == "alpha" else "",
+                    env={"PATH": os.environ["PATH"], "CHANNEL": channel, "CORE": "1.0.0", "EXPECTED": alpha if channel == "alpha" else "",
                          "SOURCE": source, "RUN": "", "STAGE1": "", "CANDIDATE_RUN": run, "FULL": full})
                 self.assertEqual(result.returncode == 0, allowed, result.stderr)
 

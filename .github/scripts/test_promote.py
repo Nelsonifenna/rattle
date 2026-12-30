@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -18,8 +19,10 @@ class PromoteTest(unittest.TestCase):
                        head_branch="main", event="workflow_dispatch", path=".github/workflows/release.yml",
                        display_title="Build", status="completed", conclusion="success")
             gh = work / "gh"
-            gh.write_text("""#!/bin/bash
-set -eu
+            bash = shutil.which("bash")
+            if bash is None:
+                raise RuntimeError("bash is required for the promotion tests")
+            gh.write_text(f"#!{bash}\n" + """set -eu
 case "$1" in
   api) echo "$RUN" ;;
   run)

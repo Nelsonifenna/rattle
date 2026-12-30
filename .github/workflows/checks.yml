@@ -3,20 +3,11 @@ name: Checks
 on:
   push:
     branches: [main]
-    paths-ignore: &docs
-      - '*.md'
-      - 'skills/*/SKILL.md'
-      - docs/.nojekyll
-      - docs/index.html
-      - docs/preview/index.html
-      - 'docs/**/*.md'
-      - docs/rattle.svg
-      - docs/llms.txt
-      - docs/social/preview.svg
   pull_request:
     branches: [main]
-    paths-ignore: *docs
   workflow_dispatch:
+  schedule:
+    - cron: "37 3 * * 0"
 
 concurrency:
   group: checks-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
@@ -30,8 +21,16 @@ jobs:
     permissions:
       contents: read
       actions: read
+      attestations: read
     runs-on: ubuntu-24.04
     outputs:
+      engine: ${{ steps.engine.outputs.name }}
+      base_sha: ${{ steps.merge.outputs.sha }}
+      fresh_baseline: ${{ steps.select.outputs.fresh_baseline }}
+      metadata: ${{ steps.select.outputs.metadata }}
+      graph: ${{ steps.engine.outputs.transition == 'true' || steps.select.outputs.graph == 'true' }}
+      groups: ${{ steps.select.outputs.groups }}
+      plan_digest: ${{ steps.select.outputs.plan_digest }}
       bazel: ${{ steps.select.outputs.bazel }}
       fixtures: ${{ steps.select.outputs.fixtures }}
       lint: ${{ steps.select.outputs.lint }}
@@ -52,21 +51,10 @@ jobs:
       tvm: ${{ steps.select.outputs.tvm }}
       warm_only: ${{ steps.select.outputs.warm_only }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        id: checkout
-        timeout-minutes: 1
-        continue-on-error: true
-        with: &selection_checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
           persist-credentials: false
-          # Fetch both parents of the tested PR merge
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
-          sparse-checkout: |
-            .github
-            tools/ci
-            tools/wasm/tests
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.checkout.outcome == 'failure'
-        with: *selection_checkout
       - id: merge
         if: github.event_name == 'pull_request'
         env:
@@ -78,20 +66,174 @@ jobs:
         env:
           CHECKED_BASE: ${{ steps.merge.outputs.sha }}
         run: test "$(git rev-parse HEAD^1)" = "$CHECKED_BASE"
+      - id: engine
+        name: Select the protected controller
+        env:
+          SETTING: ${{ vars.RATTLE_NIX_CI }}
+          BASE_SHA: ${{ steps.merge.outputs.sha }}
+        run: |
+          set -euo pipefail
+          case "$SETTING" in
+            legacy) engine=legacy ;;
+            enabled|'') engine=enabled
+                if [[ $GITHUB_EVENT_NAME == pull_request ]] &&
+                   ! git cat-file -e "$BASE_SHA:.github/scripts/nix_ci.py"; then
+                  engine=legacy
+                  echo "transition=true" >> "$GITHUB_OUTPUT"
+                  echo 'The base predates the Nix controller. Run its existing checks.' >> "$GITHUB_STEP_SUMMARY"
+                fi ;;
+            *) echo "Invalid RATTLE_NIX_CI" >&2; exit 2 ;;
+          esac
+          echo "name=$engine" >> "$GITHUB_OUTPUT"
+      - name: Verify documentation and Cargo metadata on the fallback path
+        if: steps.engine.outputs.name == 'legacy'
+        run: |
+          set -euo pipefail
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            git diff --check HEAD^1 HEAD -- '*.md' docs/llms.txt
+          fi
+          cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- documentation
+          bash .github/scripts/cargo-workspaces.sh
       - name: Find successful PR jobs for this fast-forward
         id: pr
-        if: github.event_name == 'push' && !github.event.forced
+        if: steps.engine.outputs.name == 'legacy' && github.event_name == 'push' && !github.event.forced
         env:
           BASE_SHA: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/pr-results.sh checks.yml
+      - if: steps.engine.outputs.name == 'enabled' || steps.engine.outputs.transition == 'true'
+        uses: cachix/install-nix-action@6318fe6cd5deb648d66c8525c509e1bf68284989
+        with: &nix_install
+          install_url: https://releases.nixos.org/nix/nix-2.34.8/install
+          install_sha256: 96c10e102c88809dd9ec0bee89200c4a51eae4c9f6d8698c26b16788d131e078
+          extra_nix_config: |
+            sandbox = true
+            sandbox-fallback = false
+            accept-flake-config = false
+            allow-import-from-derivation = false
+            max-jobs = 2
+            cores = 2
+      - name: Validate the new graph before its first main execution
+        if: steps.engine.outputs.transition == 'true'
+        run: python3 -B .github/scripts/nix_ci.py validate .
       - id: select
         name: Select checks
         env:
           PR_PASSED: ${{ steps.pr.outputs.passed }}
-          BASE_SHA: ${{ github.event.before }}
+          BASE_SHA: ${{ steps.merge.outputs.sha || github.event.before }}
+          PLAN: ${{ runner.temp }}/plan.json
+          ENGINE: ${{ steps.engine.outputs.name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- affected
+        run: |
+          set -euo pipefail
+          if [[ $ENGINE == enabled ]]; then
+            controller=$GITHUB_WORKSPACE
+            if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+              controller="$RUNNER_TEMP/controller"
+              mkdir "$controller"
+              git archive "$BASE_SHA" tools/ci .github/scripts nix/ci | tar -xf - -C "$controller"
+            fi
+            python3 -B "$controller/.github/scripts/nix_ci.py" plan "$BASE_SHA"
+          else
+            cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- affected
+          fi
+      - if: steps.engine.outputs.name == 'enabled'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plan.json
+          if-no-files-found: error
+
+  metadata:
+    needs: changes
+    if: needs.changes.outputs.metadata == 'true'
+    uses: ./.github/workflows/cargo-workspaces.yml
+
+  graph:
+    needs: changes
+    if: needs.changes.outputs.graph == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@6318fe6cd5deb648d66c8525c509e1bf68284989
+        with: *nix_install
+      - name: Verify the checks selected for historical and synthetic changes
+        run: python3 -B -m unittest -v nix/ci/tests/graph.py
+      - name: Verify signed transfers between isolated Nix stores
+        run: python3 -B nix/ci/tests/test_signed_transfer.py -v
+
+  realize:
+    needs: changes
+    if: needs.changes.outputs.engine == 'enabled' && needs.changes.outputs.groups != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        group: ${{ fromJSON(needs.changes.outputs.groups || '[]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: cachix/install-nix-action@6318fe6cd5deb648d66c8525c509e1bf68284989
+        with: *nix_install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+      - if: vars.RATTLE_ATTIC_SUBSTITUTER != '' && needs.changes.outputs.fresh_baseline == 'false'
+        env:
+          RATTLE_ATTIC_SUBSTITUTER: ${{ vars.RATTLE_ATTIC_SUBSTITUTER }}
+          RATTLE_ATTIC_PUBLIC_KEY: ${{ vars.RATTLE_ATTIC_PUBLIC_KEY }}
+        run: bash .github/scripts/nix-cache.sh read
+      - name: Realize exact group
+        env:
+          PLAN: ${{ runner.temp }}/plan.json
+          PLAN_DIGEST: ${{ needs.changes.outputs.plan_digest }}
+          GROUP: ${{ matrix.group }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          controller=$GITHUB_WORKSPACE
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            test "$(git rev-parse HEAD^1)" = "$BASE_SHA"
+            controller="$RUNNER_TEMP/controller"
+            mkdir "$controller"
+            git archive "$BASE_SHA" .github/scripts nix/ci | tar -xf - -C "$controller"
+          fi
+          python3 -B "$controller/.github/scripts/nix_ci.py" execute "$GROUP"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: failure-${{ github.run_attempt }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/failure-${{ matrix.group }}.json
+          if-no-files-found: warn
+          retention-days: 7
+      - if: &transfer github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && vars.RATTLE_ATTIC_PUBLISH == 'enabled'
+        env:
+          GROUP: ${{ matrix.group }}
+        run: bash .github/scripts/nix-transfer.sh export
+      - if: *transfer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: transfer-${{ github.run_attempt }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/transfer-${{ matrix.group }}
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: receipt-${{ github.run_attempt }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/group-${{ matrix.group }}.json
+          if-no-files-found: error
 
   checks:
     needs: changes
@@ -115,8 +257,13 @@ jobs:
           "$RUNNER_TEMP/actionlint" .github/workflows/*.yml .github/runner/build.yml
           shellcheck -x -S warning .github/scripts/*.sh .github/runner/*.sh .github/runner/accept-job
           bash .github/scripts/test-pr-results.sh
+      - name: Verify the planner in the native Bazel workspace
+        if: needs.changes.outputs.engine == 'enabled' && needs.changes.outputs.python == 'true'
+        run: |
+          bazel test //tools/ci:ci_test
+          bazel run //tools/ci -- verify
       - name: Check CI scripts and compiler selection
-        if: needs.changes.outputs.python == 'true'
+        if: needs.changes.outputs.engine == 'legacy' && needs.changes.outputs.python == 'true'
         run: |
           cargo fmt --manifest-path tools/ci/Cargo.toml --check
           bazel test //tools/ci:ci_test
@@ -139,7 +286,7 @@ jobs:
 
   antt:
     needs: changes
-    if: needs.changes.outputs.antt == 'true'
+    if: needs.changes.outputs.engine == 'legacy' && needs.changes.outputs.antt == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -166,6 +313,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             tools/contracts
+            spec
             .github/scripts
       - name: Check contract evidence links
         run: python3 acceptance/audit.py
@@ -359,6 +507,10 @@ jobs:
       attestations: read
     outputs:
       isolated: ${{ steps.impact.outputs.isolated }}
+      compiler: ${{ steps.impact.outputs.compiler }}
+      total_tests: ${{ steps.impact.outputs.total_tests }}
+      impacted_tests: ${{ steps.impact.outputs.impacted_tests }}
+      executed: ${{ steps.impact.outputs.executed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -379,10 +531,12 @@ jobs:
       - name: Select and run affected Bazel tests
         id: impact
         env:
+          RATTLE_FULL_IMPACT: ${{ needs.changes.outputs.fresh_baseline == 'true' && '1' || '0' }}
+          IMPACT_BASE: ${{ needs.changes.outputs.engine == 'enabled' && github.event_name == 'push' && needs.changes.outputs.fresh_baseline == 'false' && github.event.before || 'HEAD^1' }}
           RUN_BAZEL_TESTS: '1'
           BAZEL_DISK_CACHE: ${{ runner.temp }}/bazel-actions
         run: |
-          cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- impact HEAD^1 HEAD \
+          cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml --bin rattle-native-ci -- impact "$IMPACT_BASE" HEAD \
             "$RUNNER_TEMP/reference/share/rattle/1.0.0-alpha.2/source/rattle/build/rattle" \
             "$RUNNER_TEMP/bazel-impact"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -393,6 +547,8 @@ jobs:
             ${{ runner.temp }}/bazel-impact/result.json
             ${{ runner.temp }}/bazel-impact/targets.txt
             ${{ runner.temp }}/bazel-impact/tests.txt
+            ${{ runner.temp }}/bazel-impact/all-tests.txt
+            ${{ runner.temp }}/bazel-impact/bazel-bep.jsonl
 
       - name: Save first successful test cache for this PR
         if: steps.actions-cache.outputs.cache-hit != 'true' && steps.impact.outputs.executed == 'true'
@@ -435,13 +591,16 @@ jobs:
 
   kernels:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.tvm == 'true' && needs.changes.outputs.wasm == 'true'
+    if: >-
+      (needs.changes.outputs.engine == 'enabled' && needs.changes.outputs.antt == 'true') ||
+      ((github.event_name == 'pull_request' || needs.changes.outputs.engine == 'enabled') &&
+       needs.changes.outputs.tvm == 'true' && needs.changes.outputs.wasm == 'true')
     uses: ./.github/workflows/antt.yml
 
   wasm:
     needs: [changes, kernels]
     if: >-
-      !cancelled() && github.event_name == 'pull_request' && needs.changes.result == 'success' &&
+      !cancelled() && (github.event_name == 'pull_request' || needs.changes.outputs.engine == 'enabled') && needs.changes.result == 'success' &&
       needs.changes.outputs.wasm == 'true' &&
       (needs.kernels.result == 'success' || needs.kernels.result == 'skipped')
     permissions:
@@ -565,3 +724,175 @@ jobs:
           name: tvm-cp0-arith-v1-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/tvm-qualification
           if-no-files-found: error
+
+  verified:
+    name: CI / verified
+    if: always()
+    needs: [changes, metadata, graph, realize, checks, antt, contracts, caller-contracts, installer, bazel, tolk, tolk-fallback, kernels, wasm, tvm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require each selected functional check
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          ENGINE: ${{ needs.changes.outputs.engine }}
+        run: |
+          set -euo pipefail
+          jq -er --arg event "$EVENT" '
+            . as $jobs | .changes.outputs as $plan |
+            def enabled($key):
+              if $plan[$key] == "true" then true
+              elif $plan[$key] == "false" then false
+              else error("missing plan entry " + $key) end;
+            def selected($keys): [$keys[] | enabled(.)] | any;
+            selected(["unit","acceptance","accounting"]) as $tolk |
+            enabled("fixtures") as $fixture |
+            (enabled("wasm") and ($event == "pull_request" or env.ENGINE == "enabled")) as $wasm |
+            {
+              changes: true,
+              graph: enabled("graph"),
+              metadata: (env.ENGINE == "enabled" and enabled("metadata")),
+              realize: (env.ENGINE == "enabled" and $plan.groups != "[]"),
+              checks: selected(["lint","python","helpers","java","bootstrap"]),
+              antt: (enabled("antt") and env.ENGINE != "enabled"),
+              contracts: enabled("contracts"),
+              "caller-contracts": enabled("callers"),
+              installer: enabled("installer"),
+              bazel: enabled("bazel"),
+              tolk: ($tolk and ($fixture | not)),
+              "tolk-fallback": ($tolk and $fixture and .bazel.outputs.isolated != "true"),
+              kernels: (($wasm and enabled("tvm")) or (env.ENGINE == "enabled" and enabled("antt"))),
+              wasm: $wasm,
+              tvm: enabled("tvm")
+            } as $expected |
+            if ($jobs | keys) != ($expected | keys) then error("incomplete job list")
+            elif $fixture and ($expected.bazel | not) then error("missing fixture check")
+            else $jobs | to_entries[] |
+              if (.value.result == "success" and $expected[.key]) or (.value.result == "skipped" and ($expected[.key] | not))
+              then "| \(.key) | \(.value.result) |"
+              else error("\(.key) was \(.value.result)") end
+            end
+          ' <<< "$RESULTS" > "$RUNNER_TEMP/functional-results"
+          {
+            echo '### Functional checks'
+            echo 'CodeQL reports separately. This status covers the Checks workflow only.'
+            echo '| Job | Result |'
+            echo '| --- | --- |'
+            cat "$RUNNER_TEMP/functional-results"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - if: needs.changes.outputs.engine == 'enabled'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.changes.outputs.base_sha || github.sha }}
+          sparse-checkout: |
+            .github/scripts
+            nix/ci
+      - if: needs.changes.outputs.engine == 'enabled'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+      - if: needs.changes.outputs.engine == 'enabled' && needs.changes.outputs.groups != '[]'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: receipt-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/receipts
+          merge-multiple: false
+      - if: needs.changes.outputs.engine == 'enabled'
+        env:
+          PLAN: ${{ runner.temp }}/plan.json
+          PLAN_DIGEST: ${{ needs.changes.outputs.plan_digest }}
+          RESULTS: ${{ toJSON(needs) }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -B .github/scripts/nix_ci.py gate "$RUNNER_TEMP/receipts"
+      - if: needs.changes.outputs.engine == 'enabled' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.ref_protected
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/snapshot.json
+          if-no-files-found: error
+          retention-days: 90
+      - if: needs.changes.outputs.engine == 'enabled' && (github.event_name == 'pull_request' || !github.ref_protected)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: functional-report-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/delta.json
+            ${{ runner.temp }}/snapshot.json
+          if-no-files-found: error
+          retention-days: 7
+
+  attest:
+    needs: [changes, verified]
+    if: >-
+      always() && needs.verified.result == 'success' && needs.changes.outputs.engine == 'enabled' &&
+      github.repository == 'ever-guild/rattle' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: verified-${{ github.sha }}-${{ github.run_attempt }}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: snapshot.json
+
+  publish-cache:
+    needs: [changes, attest]
+    if: >-
+      always() && needs.attest.result == 'success' && needs.changes.outputs.groups != '[]' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.RATTLE_ATTIC_PUBLISH == 'enabled'
+    runs-on: ubuntu-24.04
+    environment: trusted-ci-cache
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@6318fe6cd5deb648d66c8525c509e1bf68284989
+        with: *nix_install
+      - name: Install locked Attic client
+        run: |
+          client=$(nix build --no-update-lock-file --no-link --print-out-paths .#attic-client)
+          echo "$client/bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: verified-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: transfer-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}
+      - name: Verify snapshot and transfer signatures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "$RUNNER_TEMP/snapshot.json" -R "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/checks.yml" \
+            --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --deny-self-hosted-runners
+          for directory in "$RUNNER_TEMP"/transfer-"$GITHUB_RUN_ATTEMPT"-*; do
+            mv "$directory" "$RUNNER_TEMP/transfer-${directory##*-}"
+          done
+          bash .github/scripts/nix-transfer.sh import
+      - name: Publish verified store paths
+        env:
+          RATTLE_ATTIC_SERVER: ${{ vars.RATTLE_ATTIC_SERVER }}
+          RATTLE_ATTIC_CACHE: ${{ vars.RATTLE_ATTIC_CACHE }}
+          RATTLE_ATTIC_ENDPOINT: ${{ vars.RATTLE_ATTIC_ENDPOINT }}
+          ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+          CI_NIX_GATE_VERDICT: verified
+        run: bash .github/scripts/nix-cache.sh publish "$RUNNER_TEMP/verified-paths"
