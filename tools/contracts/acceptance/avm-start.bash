@@ -15,11 +15,17 @@ sdk=$(realpath -e "${SDK_SOURCE:?Set SDK_SOURCE to AVM SDK 0.7.7}")
 mkdir -- "$1"
 out=$(realpath "$1")
 test -d "$out"
-work=$(mktemp -d)
+if [[ ${AVM_STABLE_WORKDIR:-} == yes ]]; then
+  work="${TMPDIR:?}/avm-guest"
+  mkdir -- "$work"
+else
+  work=$(mktemp -d)
+fi
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 profile="$sdk/profiles/wasmtime-release-profile.v1"
 cp -R "$sdk/crates" "$sdk/Cargo.lock" "$sdk/Cargo.toml" .
+chmod -R u+w crates
 mkdir -p "examples/$fixture/src"
 if [[ $fixture == wallet ]]; then
   cp -R "$sdk/examples/wallet/." examples/wallet/
@@ -29,10 +35,17 @@ else
   done
 fi
 export CARGO_NET_OFFLINE=true RUSTUP_TOOLCHAIN=1.99.1
-CARGO="$(rustup which --toolchain 1.99.1 cargo)" RUSTC="$(rustup which --toolchain 1.99.1 rustc)" \
-  "$sdk/bin/avm-contract-build" build --manifest-path "$work/examples/$fixture/Cargo.toml"
+guest_cargo=${AVM_GUEST_CARGO:-}
+guest_rustc=${AVM_GUEST_RUSTC:-}
+if [[ -z $guest_cargo || -z $guest_rustc ]]; then
+  guest_cargo=$(rustup which --toolchain 1.99.1 cargo)
+  guest_rustc=$(rustup which --toolchain 1.99.1 rustc)
+fi
+CARGO="$guest_cargo" RUSTC="$guest_rustc" \
+  "${AVM_GUEST_BUILDER:-$sdk/bin/avm-contract-build}" build --manifest-path "$work/examples/$fixture/Cargo.toml"
 art="$work/examples/$fixture/target/avm"
-stand(){ local c=$1; shift; "$sdk/bin/avm-local-stand" "$c" --state "$PWD/state" --wasmtime-profile "$profile" "$@"; }
+sdk_stand(){ ${AVM_SDK_LOADER:+"$AVM_SDK_LOADER"} "$sdk/bin/avm-local-stand" "$@"; }
+stand(){ local c=$1; shift; sdk_stand "$c" --state "$PWD/state" --wasmtime-profile "$profile" "$@"; }
 stand init > init.json
 owner=$(jq -er ".identities.${identity:-developer}" init.json)
 args=(--wasm "$art/contract.wasm" --acab "$art/contract.acab" --descriptor "$art/contract.descriptor" --salt-hex "$(printf %s "$fixture" | od -An -tx1 | tr -d ' \n')" --init-json "${init_json:-null}" --owner-id "$owner" --block-time 1800000000 --created-at 1800000000 --expire-at 1800003600 --fuel-fee-shells 1000)

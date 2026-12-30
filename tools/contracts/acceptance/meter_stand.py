@@ -21,6 +21,8 @@ class Stand:
 
     def run(self, command, *args, trace=False, status=0):
         argv = [self.binary, command, "--state", self.state, "--wasmtime-profile", self.profile, *args]
+        if loader := os.environ.get("AVM_SDK_LOADER"):
+            argv.insert(0, loader)
         env = {k: v for k, v in os.environ.items() if not k.startswith("AVM_")}
         log = self.work / "run.tsv"
         memory = self.work / "memory.jsonl"

@@ -40,6 +40,7 @@ for line in manifest.decode().splitlines():
     dest.write_bytes(data)
 PY
 cp -R "$adapter/stand" "$work/stand"
+chmod -R u+w "$work/stand"
 python3 "$work/stand/profile.py" "$work/profile" > "$work/stand/src/prices.rs"
 manifest="$work/stand/Cargo.toml"
 host_cargo() {
@@ -51,6 +52,11 @@ if [[ $1 == --fetch ]]; then
 fi
 target="${AVM_OPEN_TARGET_DIR:-$here/../target/avm-open}"
 build_stand() {
+  if [[ -n ${AVM_HOST_STAND:-} ]]; then
+    mkdir -p "$target/debug"
+    cp "$AVM_HOST_STAND" "$target/debug/rattle-avm-stand"
+    return
+  fi
   host_cargo build --locked --offline --manifest-path "$manifest" --target-dir "$target"
 }
 if [[ $1 == --build-only && $# == 1 ]]; then

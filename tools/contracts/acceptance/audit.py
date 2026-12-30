@@ -2,6 +2,8 @@
 """Validate WC acceptance matrix IDs and that cited test evidence is tracked."""
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -25,9 +27,22 @@ def main():
     ids = [row.get("id") for row in rows]
     if ids != EXPECTED:
         return fail(f"matrix IDs/order differ; expected 36, found {len(ids)}")
-    tracked = set(subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0"))
+    projected = os.environ.get("RATTLE_TRACKED_FILES")
+    tracked = (set(json.loads(projected)) if projected is not None else
+               set(subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")))
     errors = []
     pending = []
+    spec_ref = matrix.get("spec", "")
+    spec_path, sep, selector = spec_ref.partition("#")
+    if not sep or spec_path not in tracked or not (ROOT / spec_path).is_file():
+        errors.append(f"matrix specification is not a tracked file: {spec_ref}")
+    elif selector:
+        text = (ROOT / spec_path).read_text(errors="replace")
+        anchors = set(re.findall(r'<a\s+name=["\']([^"\']+)["\']', text, re.IGNORECASE))
+        anchors.update(re.sub(r"[^a-z0-9 _-]", "", heading.lower()).strip().replace(" ", "-")
+                       for heading in re.findall(r"^#{1,6}\s+(.+?)\s*#*\s*$", text, re.MULTILINE))
+        if selector not in anchors:
+            errors.append(f"matrix specification anchor missing: {spec_ref}")
     for row in rows:
         gate = row.get("gate_status")
         if gate != "verified":

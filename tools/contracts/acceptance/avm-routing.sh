@@ -55,7 +55,7 @@ stand replay >replay.json
 jq -Rc 'split("\t")|map(split("=")|{(.[0]):.[1]})|add|
   (.output_cap,.vm_status,.fuel_budget)|=tonumber|del(.fuel_used)' call-{1..9}.tsv > vectors.jsonl
 AVM_COMBINED_EXECUTION_PATH="$PWD/tests.tsv" \
-  "$sdk/bin/avm-local-stand" check-contract-tests --wasm "$art/contract.wasm" \
+  sdk_stand check-contract-tests --wasm "$art/contract.wasm" \
   --manifest-path "$work/examples/routing/Cargo.toml" --tests vectors.jsonl \
   --wasmtime-profile "$profile" > tests.json
 cat call-{1..9}.tsv | cmp - tests.tsv
@@ -65,7 +65,7 @@ sed -n '2p' call-1.tsv | jq -Rsc '
   rtrimstr("\n")|split("\t")|map(split("=")|{(.[0]):.[1]})|add|
   (.output_cap,.vm_status)|=tonumber|.fuel_budget=8000000|
   .memory_payment={reserve_shells:"8",route:"paid",remainder:"callback"}' >paid.jsonl
-"$sdk/bin/avm-local-stand" check-contract-tests --wasm "$art/contract.wasm" \
+sdk_stand check-contract-tests --wasm "$art/contract.wasm" \
   --manifest-path "$work/examples/routing/Cargo.toml" --tests paid.jsonl \
   --wasmtime-profile "$profile" --memory-payment >paid.json 2>paid.err || {
     head -c 460 paid.json paid.err >&2
