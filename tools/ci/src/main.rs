@@ -3,9 +3,10 @@ mod documentation;
 mod impact;
 mod inputs;
 mod native_inputs;
+mod nix;
 mod plan;
 use common::*;
-use std::io;
+use std::io::{self, BufRead};
 
 fn main() -> Result<()> {
     if let Some(dir) = env::var_os("BUILD_WORKSPACE_DIRECTORY") {
@@ -21,6 +22,11 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("tvm-inputs") => plan::tvm(io::stdin().lines().collect::<io::Result<_>>()?),
+        Some("nix-plan") if rest.is_empty() => {
+            let lines = io::stdin().lock().lines().collect::<io::Result<Vec<_>>>()?;
+            print!("{}", nix::plan(&lines)?);
+            Ok(())
+        }
         Some("impact") if rest.len() == 4 => impact::compare(rest),
         Some("native-smoke") if rest.is_empty() => native_smoke(),
         Some("archive") if rest.is_empty() => archive(),
@@ -38,7 +44,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("release") => release(rest),
-        _ => Err("expected affected, verify, compiler, documentation, helpers, tvm-inputs, impact, native-smoke, archive, package or release".into()),
+        _ => Err("expected affected, verify, nix-plan, compiler, documentation, helpers, tvm-inputs, impact, native-smoke, archive, package or release".into()),
     }
 }
 

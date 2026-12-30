@@ -1,0 +1,23 @@
+[
+  "contracts-assets",
+  "contracts-deliveries",
+  "contracts-evidence",
+  "contracts-inspection",
+  "contracts-limits",
+  "contracts-metered",
+  "contracts-package",
+  "contracts-probes",
+  "contracts-router-host",
+  "contracts-rust",
+  "contracts-schedules",
+  "contracts-shellnet",
+  "documentation",
+  "repo-antt",
+  "repo-bootstrap",
+  "repo-ci",
+  "repo-config",
+  "repo-helpers",
+  "repo-java",
+  "repo-lint",
+  "wc-spec"
+]
