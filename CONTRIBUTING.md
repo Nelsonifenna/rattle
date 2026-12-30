@@ -7,13 +7,11 @@ Target [ever-guild/rattle main](https://github.com/ever-guild/rattle/tree/main) 
 3. Run the relevant [Rattle tests](rattle/README.md#testing) or [AnTT checks](antt/README.md), share the commands and results and list any checks you skipped
 4. Record user-visible changes under [Unreleased](CHANGELOG.md#unreleased) and explain any change to the [trusted base](rattle/docs/THREAT_MODEL.md)
 
-[Checks](.github/workflows/checks.yml) select tests from the full pull request diff using the [Bazel job graph](ci.bzl). Preview with `bazel run //tools/ci -- affected origin/main HEAD` or check the graph with `bazel run //tools/ci -- verify`
+[Checks](.github/workflows/checks.yml) runs on every pull request targeting `main`. The [locked Nix graph](docs/ci/architecture.md) compares the inputs on both sides of the tested change. `CI / verified` checks that every selected job reported a successful result
 
-The root README and site edits skip Checks
+An edit to the root README alone selects documentation. Landing page changes also trigger the separate Lighthouse audit. Markdown can supply inputs to other checks, including Tolk packages and contract evidence
 
-For the [listed Tolk guides](tools/ci/src/inputs.rs), the selection job compares fenced examples in both Git revisions and skips the Tolk jobs for prose edits alone
-
-Changed examples, missing guides and unrecognised fences keep their usual checks, and other files in the same diff still select their own jobs
+Once your base contains the graph, stage new files and run `python3 -B .github/scripts/nix_ci.py explain origin/main` to preview selection. The migration PR and the explicit fallback use the [Bazel job graph](ci.bzl), which you can preview with `bazel run //tools/ci -- affected origin/main HEAD`
 
 The [installer](docs/install) and [Tolk spec](spec/tolk.spec.md) have their own tests
 
