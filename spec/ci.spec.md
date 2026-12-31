@@ -4,7 +4,7 @@ Decision proposal, 30 December 2026. Baseline [7f423a6f3](https://github.com/eve
 
 ## Outcome
 
-Every PR targeting main gets a functional verdict named `CI / verified`, including documentation, empty changes, forks and edits to CI. The verdict lists what ran, which previous results apply, and why. Users can read it while CodeQL runs. Code scanning and authorization to merge remain separate decisions.
+Every PR targeting main gets a functional verdict named `CI / verified`, including documentation, empty changes, forks and edits to CI. The verdict lists what ran, which previous results apply, and why. Code scanning and authorization to merge remain separate decisions.
 
 Replace the root CI-only Bazel graph, manually maintained job selectors, workflow path filters for functional checks and reuse by job name with one locked Nix graph and a durable verification record. Keep native Bazel execution for Rattle targets and tests. Keep Rust for Git event identity, validating plans and results, diagnostics and reporting. Keep GitHub for events, fresh measurements, protected side effects and status reporting.
 
@@ -32,7 +32,7 @@ flowchart TD
     W --> G
     F --> G
     G -->|Protected main only| M[Publish verified baseline]
-    E --> Q[CodeQL and GitHub code scanning]
+    S[Weekly schedule or manual dispatch] --> Q[CodeQL and GitHub code scanning]
 ```
 
 ### Trusted entry point
@@ -133,7 +133,7 @@ Each row names one original workflow and its job IDs. Preserve the commands, neg
 | checks | bazel | Native configured target closure and evidence. Keep real Bazel tests and fixture isolation guarantees. |
 | checks | tolk, tolk-fallback | Request required Tolk suites. A fixture-only substitution needs affirmative isolation evidence. If unavailable, run full applicable Tolk obligations. |
 | checks | kernels, wasm, tvm | Share kernels without sharing mutable proof state. Keep PR WASM scope, TVM main qualification and manual coverage distinct. |
-| codeql | scope, analyze | Independent security workflow with category continuity and actual SARIF for the tested revision. |
+| codeql | analyze | Weekly scan of main and manual scans of the selected ref, with actual SARIF for the tested revision. |
 | documentation | documentation | Render and check documents, links, skill front matter and executable snippets. Emit preview links from the event wrapper. |
 | lighthouse | lighthouse | Always report the landing decision on PR. Fresh measurements only for changed inputs or explicitly requested audits. |
 | pages | build, deploy | Build deterministic site inputs in the graph. Publish only through the authorized main or manual environment. |
@@ -179,7 +179,7 @@ Guest uses SDK 0.7.7. Build twice in distinct writable roots with independent ex
 
 **Fast-forward.** Keep signed commit and range verification. For main reuse of a PR run require the same repository, approved workflow, event, successful latest attempt, exact checked first parent, PR tip, tested tree and permitted producer. Preserve the restrictions of [pr-results.sh](../.github/scripts/pr-results.sh). A PR-only receipt cannot establish a trusted main result. A protected verifier may attest work executed under a matching trusted policy. Otherwise main realizes missing work itself. Rebase can reuse matching input identities from trusted receipts while producing fresh event status. Never wait on unrelated work. If identical trusted work is in flight, attach only with matching trust and execution policy. Without a coordinator, account for duplicates and allow independent execution.
 
-**CodeQL.** Keep genuine analyses, existing seven categories for ordinary code and CI changes, supported documentation and landing policy, schedule, manual dispatch, cancellation and pinned actions. Verify baseline consistency against GitHub after all categories finish. Report temporary missing categories separately from final comparison failures. Preserve independent protection. No empty SARIF, cross-SHA upload or Code Quality activation. Removing a language requires a separate baseline and merge-policy decision. Functional latency and time to merge must be reported separately.
+**CodeQL.** Run the full analysis on `main` every Tuesday at 04:27 UTC and on the selected ref for manual dispatch. Pull requests and pushes must not start a scan. Keep all seven categories, pinned actions and a maximum of four parallel jobs per run. Verify baseline consistency against GitHub after all categories finish. Preserve independent protection. No empty SARIF, cross-SHA upload or Code Quality activation. Removing a language requires a separate baseline and merge-policy decision. Functional latency and time to merge must be reported separately.
 
 **Release.** Keep manual Build and `candidate_run` in [release.yml](../.github/workflows/release.yml). Preserve the source revision, producer repository, workflow, main ref, successful run, installed files and modes, compiler/runtime fingerprints and exact suite coverage. Require all eight attestations, deny self-hosted release producers, validate signed reports against the exact run and archive digests. Move the permitted release tag to a reviewed protected allowlist initialized with the existing restriction. A new tag needs explicit authorization. Promote unchanged bytes without rebuilding, compare published digests, reject changed subjects. PR state and cache content never grant publication authority.
 

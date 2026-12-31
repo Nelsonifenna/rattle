@@ -1,6 +1,8 @@
 # How Rattle selects functional checks
 
-[Checks](../../.github/workflows/checks.yml) runs for every PR targeting main, every push to main, a weekly reconciliation and manual dispatch. The `changes` job publishes the decision for each check in its summary. The final job is `CI / verified`. CodeQL and the landing page audit report independently. Release authorization stays with the release workflow.
+[Checks](../../.github/workflows/checks.yml) runs for every PR targeting main, every push to main, a weekly reconciliation and manual dispatch. The `changes` job publishes the decision for each check in its summary. The final job is `CI / verified`. The landing page audit reports independently. Release authorization stays with the release workflow.
+
+[CodeQL](../../.github/workflows/codeql.yml) scans `main` every Tuesday at 04:27 UTC. Pull requests and pushes do not trigger it. For an earlier scan, open [CodeQL in Actions](https://github.com/ever-guild/rattle/actions/workflows/codeql.yml), choose **Run workflow** and select the branch. Both modes analyze all seven categories. A change can reach `main` before CodeQL reports a new alert.
 
 ## Read the plan
 
