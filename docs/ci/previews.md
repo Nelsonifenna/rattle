@@ -28,6 +28,8 @@ The read-only **Documentation preview** workflow builds the proposed merge, test
 
 The trusted viewer displays unreviewed content in a sandboxed frame with an opaque origin. The toolbar checks the pull request on GitHub before loading its data. Treat example output as a demonstration. The preview does not certify proofs or authorize a release
 
-A new commit replaces the preview once its build succeeds. Closing or merging the pull request removes its data on the next Pages deployment, marks the preview deployment inactive and deletes its preview archives. A merged link opens the published site. A closed link reports that the preview is unavailable. Each run reconciles all open revisions, including after several close events or a late upload
+A new commit replaces the preview once its build succeeds. On close or merge, **Documentation preview** finishes without checking out code or uploading an archive. Its completion wakes **Pages** on `main`. Pages checks the open pull requests again, removes closed previews from the site, marks their deployments inactive and deletes their preview archives
+
+The viewer checks GitHub when you open a link. A merged link opens the published site. A closed link reports that the preview is unavailable. If a merge conflict prevents the close workflow from running, the next Pages run catches up. The existing weekly **Sync upstream** run also triggers this check. Run **Pages** on `main` to reconcile immediately
 
 Preview builds retain their archives for up to 30 days. If an open preview expires, rerun **Documentation preview** for the current head. To recover from a failed publication or cleanup, run **Pages** on `main`. The workflow rebuilds the set of live previews and rechecks the published files before posting a deployment

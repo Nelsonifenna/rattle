@@ -87,6 +87,17 @@ class PublishedSources(unittest.TestCase):
                     self.assertEqual(manifest["192"]["digest"], hashlib.sha256(body).hexdigest())
 
     @patch.object(p, "api")
+    def test_close_signal_followed_by_reopen_cannot_restore_an_old_archive(self, api):
+        # A close also completes Documentation preview, but has no site of its own.
+        # Reopening the same head must wait for the next build.
+        signal = dict(RUN, id=51, pull_requests=[CLOSED])
+        api.side_effect = [{"workflow_runs": [RUN, signal]}, {"artifacts": []}]
+        with TemporaryDirectory() as tmp:
+            self.assertEqual(p.collect(Path(tmp) / "data", [PR]), {})
+        self.assertIn("actions/runs/51/artifacts?", api.call_args.args[0])
+        self.assertEqual(p.source_for(PR, [RUN, signal, dict(RUN, id=52)]), (52, NAME))
+
+    @patch.object(p, "api")
     def test_closed_pr_and_late_upload_converge(self, api):
         record = artifact(archive())
         api.return_value = {"artifacts": [record, record, dict(record, name="rattle-preview-217"),
@@ -203,8 +214,7 @@ class DeploymentReadiness(unittest.TestCase):
     @patch.object(p.urllib.request, "urlopen")
     def test_skip_republishing_unchanged_data_only_on_preview_events(self, request):
         request.return_value.__enter__.return_value.read.return_value = b"{}"
-        for event in ("workflow_run", "pull_request_target"):
-            self.assertFalse(p.publish_needed(event, b"{}"))
-            self.assertTrue(p.publish_needed(event, b'{"192":{}}'))
+        self.assertFalse(p.publish_needed("workflow_run", b"{}"))
+        self.assertTrue(p.publish_needed("workflow_run", b'{"192":{}}'))
         for event in ("push", "workflow_dispatch"):
             self.assertTrue(p.publish_needed(event, b"{}"))

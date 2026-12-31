@@ -4,6 +4,7 @@ name: Documentation preview
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, closed]
     paths:
       - docs/**
       - guide/**
@@ -20,10 +21,15 @@ concurrency:
 
 jobs:
   build:
+    name: ${{ github.event.action == 'closed' && 'Notify Pages of closure' || 'build' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
+      # Completion wakes Pages on main. A close needs no checkout or artifact.
+      - if: github.event.action == 'closed'
+        run: echo 'Pages will check which previews are still open.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: &building github.event.action != 'closed'
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -34,18 +40,22 @@ jobs:
             /tools/wasm/package.json
             /tools/wasm/package-lock.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: *building
         with:
           node-version: 24
           package-manager-cache: false
       - name: Build the site and run any Guide lessons
+        if: *building
         run: bash .github/scripts/site.sh "$RUNNER_TEMP/site"
       - name: Open the generated site in the sandboxed viewer
+        if: *building
         run: |
           python3 -B .github/scripts/preview/bundle.py "$RUNNER_TEMP/site" > "$RUNNER_TEMP/preview.json"
           npm ci --prefix tools/wasm --ignore-scripts --no-fund --no-audit
           CHROME_BIN=$(command -v google-chrome) NODE_PATH=tools/wasm/node_modules \
             node .github/scripts/preview/browser.cjs "$RUNNER_TEMP/preview.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: *building
         with:
           name: rattle-preview-${{ github.event.number }}
           path: ${{ runner.temp }}/site

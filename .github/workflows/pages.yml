@@ -11,12 +11,10 @@ on:
       - .github/workflows/pages.yml
   workflow_dispatch:
   workflow_run:
-    workflows: [Documentation preview, Guide]
+    # A conflicted PR may miss its close event. The existing weekly upstream
+    # check also wakes the reconciler, even during a quiet week for docs.
+    workflows: [Documentation preview, Guide, Sync upstream]
     types: [completed]
-  # Cleanup runs from main even when a contributor deletes the preview workflow.
-  pull_request_target:
-    branches: [main]
-    types: [closed]
 
 permissions: {}
 
