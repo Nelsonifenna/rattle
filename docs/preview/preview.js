@@ -184,11 +184,12 @@ function bridge(path, hash) {
       return original(state, title, url)
     }
   }
-  if (initialHash) document.addEventListener('DOMContentLoaded', () => {
+  // Chrome can reset the frame's scroll position when it finishes loading.
+  if (initialHash) window.addEventListener('load', () => {
     let id = initialHash.slice(1)
     try { id = decodeURIComponent(id) } catch { }
     const target = document.getElementById(id)
-    if (target) target.scrollIntoView()
+    if (target) requestAnimationFrame(() => target.scrollIntoView())
   }, { once: true })
   function route(anchor, event) {
     if (!anchor || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || anchor.target === '_blank' || anchor.hasAttribute('download')) return false
@@ -212,9 +213,17 @@ function bridge(path, hash) {
     if (event.button === 0) route(anchor, event)
   }, true)
   document.addEventListener('keydown', event => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-        (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft')) return
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
     const active = event.target instanceof Element ? event.target : document.activeElement
+    // mdBook assigns location on Enter, bypassing the click handler.
+    if (event.key === 'Enter') {
+      if (active !== document.body && active?.id !== 'mdbook-searchbar') return
+      const item = active === document.body ? 'li.focus' : 'li:first-child'
+      const result = document.querySelector('#mdbook-searchresults ' + item + ' a[href]')
+      if (result?.getClientRects().length) route(result, event)
+      return
+    }
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
     if (active && active.closest('input,textarea,select,[contenteditable="true"]')) return
     const selector = event.key === 'ArrowRight' ? '.nav-chapters.next' : '.nav-chapters.previous'
     const anchor = document.querySelector(selector)
@@ -276,11 +285,8 @@ function setPage(path, hash = '') {
         showStatus('This document is not included in the preview for this revision.', 'error')
         return false
     }
-    selector.value = resolved
     const nextFrame = frame.cloneNode(false)
     nextFrame.title = 'Unreviewed preview of ' + pageTitle(resolved)
-    frame.replaceWith(nextFrame)
-    frame = nextFrame
     if (/\.(?:md|txt)$/i.test(resolved) || resolved === 'install') {
         let value
         try { value = text(files.get(resolved)) } catch {
@@ -288,13 +294,17 @@ function setPage(path, hash = '') {
             return false
         }
         const html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>' + escapeHtml(resolved) + '</title><style>body{font:16px/1.5 system-ui,sans-serif;margin:1.5rem;color:#24211a}pre{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}</style></head><body><main><h1>' + escapeHtml(resolved) + '</h1><pre>' + escapeHtml(value) + '</pre></main></body></html>'
-        frame.srcdoc = runtime(html, resolved, hash)
+        nextFrame.srcdoc = runtime(html, resolved, hash)
     } else {
-        try { frame.srcdoc = runtime(text(files.get(resolved)), resolved, hash) } catch {
+        try { nextFrame.srcdoc = runtime(text(files.get(resolved)), resolved, hash) } catch {
             showStatus('This preview page is not valid UTF-8.', 'error')
             return false
         }
     }
+    // Set srcdoc before insertion so Chrome cannot load the cloned page first.
+    frame.replaceWith(nextFrame)
+    frame = nextFrame
+    selector.value = resolved
     showStatus('Preview ready', 'ready')
     return true
 }

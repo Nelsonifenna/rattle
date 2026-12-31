@@ -36,7 +36,18 @@ async function test(browser) {
     const frame = page.frameLocator('#preview')
     const sandbox = await page.locator('#preview').getAttribute('sandbox')
     assert(sandbox && !sandbox.includes('allow-same-origin'))
-    await frame.locator('body').waitFor()
+    // A changed address can still leave the previous document on screen.
+    await frame.locator('a[href="llms.txt"]').click()
+    await page.waitForURL(u => u.searchParams.get('path') === 'llms.txt')
+    assert.equal(await frame.locator('pre').textContent(), Buffer.from(site.files['llms.txt'], 'base64').toString())
+    await page.goBack()
+    await page.waitForURL(u => u.searchParams.get('path') === 'index.html')
+    await frame.locator('#app-tab').waitFor()
+    await page.goForward()
+    await page.waitForURL(u => u.searchParams.get('path') === 'llms.txt')
+    await frame.getByRole('heading', { name: 'llms.txt', exact: true }).waitFor()
+    await page.goBack()
+    await page.waitForURL(u => u.searchParams.get('path') === 'index.html')
     await frame.locator('#app-tab').click()
     await frame.locator('#mode').selectOption('baseline')
     const [download] = await Promise.all([
@@ -60,6 +71,33 @@ async function test(browser) {
     await frame.locator('pre').waitFor()
     assert.equal(await frame.locator('pre').textContent(), Buffer.from(site.files['llms.txt'], 'base64').toString())
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    if (site.files['guide/credit.html']) {
+        await page.locator('#document').selectOption('guide/index.html')
+        await frame.locator('#mdbook-search-toggle').click()
+        const search = frame.locator('#mdbook-searchbar')
+        await search.pressSequentially('deposit')
+        const first = frame.locator('#mdbook-searchresults li a[href*="?highlight=deposit"]').first()
+        const result = new URL(await first.getAttribute('href'), root + 'guide/')
+        const path = result.pathname.slice(new URL(root).pathname.length)
+        await search.press('Enter')
+        await page.waitForURL(u => u.searchParams.get('path') === path &&
+            (u.searchParams.get('fragment') || '') === result.hash.slice(1))
+        const id = decodeURIComponent(result.hash.slice(1))
+        assert(await frame.locator('main').evaluate((main, id) =>
+            id ? main.contains(document.getElementById(id)) : !!main.querySelector('h1'), id))
+        // The last section must scroll into view even on a narrow screen.
+        const anchor = frame.locator('main a.header[href^="#"]').last()
+        const fragment = (await anchor.getAttribute('href')).slice(1)
+        await anchor.click()
+        await page.waitForURL(u => u.searchParams.get('path') === path && u.searchParams.get('fragment') === fragment)
+        await frame.locator('main').waitFor()
+        const preview = await page.locator('#preview').elementHandle()
+        const chapter = await preview.contentFrame()
+        await chapter.waitForFunction(id => {
+            const rect = document.getElementById(id)?.getBoundingClientRect()
+            return rect && rect.top < innerHeight && rect.bottom > 0
+        }, decodeURIComponent(fragment))
+    }
     pr.head.sha = 'b'.repeat(40)
     await page.goto(url + '&sha=' + site.sha)
     await page.locator('#status[data-kind="error"]').waitFor()
