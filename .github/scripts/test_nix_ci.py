@@ -389,6 +389,21 @@ class Plans(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.ci.reconcile(state, [dict(self.record, plan=self.ci.digest(state))])
 
+    def test_single_group_download(self):
+        # download-artifact extracts a single match directly into the supplied path.
+        single, = (step for step in GATE.split("\n      - ")
+                   if "outputs.groups == '[0]'" in step and "actions/download-artifact@" in step)
+        with tempfile.TemporaryDirectory() as tmp:
+            step = single.replace("${{ runner.temp }}", tmp).replace("${{ github.run_attempt }}", "2")
+            inputs = dict(line.strip().split(": ", 1) for line in step.split("        with:\n")[1].splitlines()
+                          if line.strip())
+            self.assertEqual(inputs["name"], "receipt-2-0")
+            folder = Path(inputs["path"])
+            self.assertEqual(folder, Path(tmp) / "receipts" / inputs["name"])
+            folder.mkdir(parents=True)
+            self.ci.write(folder / "group-0.json", self.record)
+            self.assertEqual(self.ci.read_receipts(Path(tmp) / "receipts", {"attempt": "2"}), [self.record])
+
     def test_duplicate_and_wrong_attempt_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

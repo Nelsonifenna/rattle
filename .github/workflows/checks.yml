@@ -797,7 +797,15 @@ jobs:
         with:
           name: plan-${{ github.run_attempt }}
           path: ${{ runner.temp }}
-      - if: needs.changes.outputs.engine == 'enabled' && needs.changes.outputs.groups != '[]'
+      # download-artifact omits the artifact directory for a single match.
+      - if: needs.changes.outputs.engine == 'enabled' && needs.changes.outputs.groups == '[0]'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: receipt-${{ github.run_attempt }}-0
+          path: ${{ runner.temp }}/receipts/receipt-${{ github.run_attempt }}-0
+      - if: >-
+          needs.changes.outputs.engine == 'enabled' &&
+          needs.changes.outputs.groups != '[]' && needs.changes.outputs.groups != '[0]'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: receipt-${{ github.run_attempt }}-*
