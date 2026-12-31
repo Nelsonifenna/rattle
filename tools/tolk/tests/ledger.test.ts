@@ -7,6 +7,7 @@ import {
     settlementFromDelivery,
     type Ledger,
     type LedgerEntry,
+    type LedgerEvidence,
     type LedgerLinkedTransaction,
     type LedgerSnapshot
 } from '../src/ledger.ts'
@@ -2961,4 +2962,466 @@ test('call and notification evidence in a linked transaction never becomes a rec
     assert.equal(group(ledger, 'carol').confirmed, 0n)
     assert.equal(group(ledger, 'dave').confirmed, 0n)
     assert.equal(group(ledger, 'erin').confirmed, 100n)
+})
+
+test('a sender output is debited once, in either row order', () => {
+    const credit = entry({
+        id: 'credit-ab',
+        account: 'B',
+        owner: 'B',
+        amount: 100n,
+        sender: 'A',
+        recipient: 'B'
+    })
+    const debit = entry({
+        id: 'debit-bc',
+        account: 'B',
+        owner: 'B',
+        amount: -60n,
+        sender: 'B',
+        recipient: 'C',
+        senderTransaction: 'tx-b',
+        outputIndex: 0
+    })
+    const copy = { ...debit, id: 'debit-bc-copy' }
+    for (const rows of [
+        [credit, debit, copy],
+        [copy, debit, credit]
+    ]) {
+        assert.throws(
+            () =>
+                reconcileLedger(
+                    window,
+                    [snapshot({ account: 'B', owner: 'B', before: 0n, after: 80n })],
+                    rows
+                ),
+            /same sender output|same delivered message/
+        )
+    }
+    const replay = reconcileLedger(
+        window,
+        [snapshot({ account: 'B', owner: 'B', before: 0n, after: 40n })],
+        [credit, debit, { ...debit }]
+    )
+    assert.equal(group(replay, 'B').difference, 0n)
+    const other = reconcileLedger(
+        window,
+        [snapshot({ account: 'B', owner: 'B', before: 0n, after: 20n })],
+        [credit, debit, { ...debit, id: 'debit-bd', amount: -20n, recipient: 'D', outputIndex: 1 }]
+    )
+    assert.equal(group(other, 'B').difference, 0n)
+})
+
+function directSettlement(obligation: object, credit: object) {
+    return reconcileLedger(
+        window,
+        [snapshot({ account: 'B', owner: 'B', before: 0n, after: 100n })],
+        [
+            entry({
+                id: 'obl-ab',
+                kind: 'obligation',
+                account: 'B',
+                owner: 'B',
+                amount: 100n,
+                sender: 'A',
+                recipient: 'B',
+                transfer: 'transfer-ab',
+                evidence: ['delivery'],
+                ...obligation
+            }),
+            entry({
+                id: 'credit-ab',
+                account: 'B',
+                owner: 'B',
+                amount: 100n,
+                sender: 'A',
+                recipient: 'B',
+                transfer: 'transfer-ab',
+                settles: 'obl-ab',
+                ...credit
+            })
+        ]
+    )
+}
+
+test('a known direct sender is checked without a hash for every evidence kind', () => {
+    for (const evidence of [['call'], ['notification'], ['execution'], ['delivery'], undefined] as const) {
+        assert.throws(
+            () => directSettlement({ evidence }, { sender: 'D' }),
+            /does not match|is not|incomplete/,
+            String(evidence)
+        )
+    }
+    assert.throws(
+        () =>
+            directSettlement(
+                { evidence: ['call'], messageHash: 'hash-ab' },
+                {
+                    sender: 'D',
+                    messageHash: 'hash-db',
+                    openingSender: 'A',
+                    openingRecipient: 'B',
+                    openingMessageHash: 'hash-ab'
+                }
+            ),
+        /does not match|is not|incomplete/
+    )
+    assert.equal(group(directSettlement({}, {}), 'B').outstanding, 0n)
+})
+
+test('a direct delivery matches every named transaction reference', () => {
+    const named = {
+        messageHash: 'hash-ab',
+        senderTransaction: 'tx-a',
+        outputIndex: 0,
+        recipientTransaction: 'tx-b'
+    }
+    const exact = { ...named, receipt: 'tx-b' }
+    assert.equal(group(directSettlement(named, exact), 'B').outstanding, 0n)
+    const wrong: object[] = [
+        { senderTransaction: 'tx-x' },
+        { outputIndex: 1 },
+        { recipientTransaction: 'tx-x', receipt: 'tx-x' },
+        { recipientTransaction: 'tx-b', receipt: 'tx-x' },
+        { messageHash: 'hash-x' },
+        { senderTransaction: undefined },
+        { outputIndex: undefined },
+        { recipientTransaction: undefined },
+        { messageHash: undefined },
+        { sender: 'B', recipient: 'A' },
+        { senderTransaction: 'tx-x', outputIndex: 1, recipientTransaction: 'tx-x', receipt: 'tx-x' }
+    ]
+    for (const change of wrong)
+        assert.throws(
+            () => directSettlement(named, { ...exact, ...change }),
+            /does not match|is not|incomplete/
+        )
+    assert.throws(
+        () =>
+            directSettlement(
+                { ...named, messageHash: undefined },
+                { ...exact, messageHash: undefined, outputIndex: 1 }
+            ),
+        /does not match|is not|incomplete/
+    )
+})
+
+test('a multi-hop beneficiary obligation keeps its opening binding', () => {
+    const result = reconcileLedger(
+        window,
+        [snapshot({ account: 'C', owner: 'C', before: 0n, after: 100n })],
+        [
+            entry({
+                id: 'obl-ab',
+                kind: 'obligation',
+                account: 'C',
+                owner: 'C',
+                amount: 100n,
+                sender: 'A',
+                recipient: 'C',
+                beneficiary: 'C',
+                transfer: 'transfer-ab',
+                evidence: ['delivery'],
+                messageHash: 'hash-ab',
+                openingSender: 'A',
+                openingRecipient: 'C',
+                openingMessageHash: 'hash-ab'
+            }),
+            entry({
+                id: 'credit-ab',
+                account: 'C',
+                owner: 'C',
+                amount: 100n,
+                sender: 'B',
+                recipient: 'C',
+                transfer: 'transfer-ab',
+                settles: 'obl-ab',
+                messageHash: 'hash-bc',
+                openingSender: 'A',
+                openingRecipient: 'C',
+                openingMessageHash: 'hash-ab',
+                senderTransaction: 'tx-b',
+                outputIndex: 0,
+                recipientTransaction: 'tx-c',
+                receipt: 'tx-c'
+            })
+        ]
+    )
+    assert.equal(group(result, 'C').outstanding, 0n)
+})
+
+function linkedDebit(debit: object, child: object) {
+    return entriesFromLinkedTransactions(
+        [
+            { id: 'tx-a', position: 0, entries: [] },
+            {
+                id: 'tx-b',
+                position: 1,
+                parentId: 'tx-a',
+                input: { sender: 'A', recipient: 'B', messageHash: 'hash-ab', amount: 100n },
+                entries: [
+                    entry({
+                        id: 'debit-bc',
+                        kind: 'instruction',
+                        account: 'B',
+                        owner: 'B',
+                        amount: -60n,
+                        sender: 'B',
+                        recipient: 'C',
+                        messageHash: 'hash-bc',
+                        senderTransaction: 'tx-b',
+                        outputIndex: 0,
+                        recipientTransaction: 'tx-c',
+                        receipt: 'tx-b',
+                        ...debit
+                    })
+                ]
+            },
+            {
+                id: 'tx-c',
+                position: 2,
+                parentId: 'tx-b',
+                input: { sender: 'B', recipient: 'C', messageHash: 'hash-bc', amount: 60n, outputIndex: 0 },
+                entries: [],
+                ...child
+            }
+        ],
+        []
+    )
+}
+
+test('an outgoing debit matches the named child transaction input', () => {
+    assert.equal(linkedDebit({}, {})[0].amount, -60n)
+    const debitChanges: object[] = [
+        { senderTransaction: 'tx-x' },
+        { senderTransaction: undefined },
+        { outputIndex: 1 },
+        { outputIndex: undefined },
+        { recipientTransaction: 'tx-x' },
+        { recipientTransaction: undefined },
+        { sender: 'A' },
+        { recipient: 'D' },
+        { messageHash: 'hash-x' },
+        { messageHash: undefined },
+        { amount: -61n }
+    ]
+    for (const change of debitChanges)
+        assert.throws(
+            () => linkedDebit(change, {}),
+            /does not match|child|is not|incomplete|missing|parent|input|unknown/
+        )
+    const input = { sender: 'B', recipient: 'C', messageHash: 'hash-bc', amount: 60n, outputIndex: 0 }
+    const childChanges: object[] = [
+        { parentId: 'tx-x' },
+        { parentId: undefined },
+        { input: undefined },
+        { input: { ...input, sender: 'A' } },
+        { input: { ...input, recipient: 'D' } },
+        { input: { ...input, messageHash: 'hash-x' } },
+        { input: { ...input, amount: 61n } },
+        { input: { sender: 'B', recipient: 'C', messageHash: 'hash-bc', outputIndex: 0 } },
+        { input: { ...input, outputIndex: 1 } },
+        { input: { sender: 'B', recipient: 'C', messageHash: 'hash-bc', amount: 60n } }
+    ]
+    for (const change of childChanges)
+        assert.throws(
+            () => linkedDebit({}, change),
+            /does not match|child|is not|incomplete|missing|parent|input|unknown/
+        )
+})
+
+function linkedObligation(change: object) {
+    return entriesFromLinkedTransactions(
+        [
+            { id: 'tx-a', position: 0, entries: [] },
+            {
+                id: 'tx-b',
+                position: 1,
+                parentId: 'tx-a',
+                input: { sender: 'A', recipient: 'B', messageHash: 'hash-ab', amount: 100n },
+                entries: [
+                    entry({
+                        id: 'obl-bc',
+                        kind: 'obligation',
+                        account: 'B',
+                        amount: 70n,
+                        sender: 'B',
+                        recipient: 'C',
+                        messageHash: 'hash-bc',
+                        evidence: ['call'],
+                        receipt: undefined,
+                        ...change
+                    })
+                ]
+            },
+            {
+                id: 'tx-c',
+                position: 2,
+                parentId: 'tx-b',
+                input: { sender: 'B', recipient: 'C', messageHash: 'hash-bc', amount: 70n, outputIndex: 0 },
+                entries: []
+            }
+        ],
+        []
+    )
+}
+
+test('an outgoing obligation names the sending and child transactions', () => {
+    assert.equal(linkedObligation({ senderTransaction: 'tx-b' })[0].senderTransaction, 'tx-b')
+    assert.equal(linkedObligation({ recipientTransaction: 'tx-c' })[0].recipientTransaction, 'tx-c')
+    assert.equal(linkedObligation({ senderTransaction: 'tx-b', recipientTransaction: 'tx-c' }).length, 1)
+    assert.throws(() => linkedObligation({ senderTransaction: 'tx-a' }), /does not match|is not|incomplete/)
+    assert.throws(
+        () => linkedObligation({ recipientTransaction: 'tx-b' }),
+        /does not match|is not|incomplete/
+    )
+    const incoming = entriesFromLinkedTransactions(
+        [
+            { id: 'tx-a', position: 0, entries: [] },
+            {
+                id: 'tx-b',
+                position: 1,
+                parentId: 'tx-a',
+                input: { sender: 'A', recipient: 'B', messageHash: 'hash-ab', amount: 100n },
+                entries: [
+                    entry({
+                        id: 'obl-ab',
+                        kind: 'obligation',
+                        account: 'B',
+                        owner: 'B',
+                        amount: 100n,
+                        sender: 'A',
+                        recipient: 'B',
+                        messageHash: 'hash-ab',
+                        senderTransaction: 'tx-a',
+                        recipientTransaction: 'tx-b'
+                    })
+                ]
+            }
+        ],
+        []
+    )
+    assert.equal(incoming[0].senderTransaction, 'tx-a')
+})
+
+function linkedEvidence(evidence: readonly LedgerEvidence[] | undefined, receipt: string | undefined) {
+    return entriesFromLinkedTransactions(
+        [
+            { id: 'tx-a', position: 0, entries: [] },
+            {
+                id: 'tx-b',
+                position: 1,
+                parentId: 'tx-a',
+                input: { sender: 'A', recipient: 'B', messageHash: 'hash-ab', amount: 100n },
+                entries: [
+                    entry({
+                        id: 'credit-ab',
+                        kind: 'credit',
+                        amount: 60n,
+                        sender: 'A',
+                        recipient: 'B',
+                        messageHash: 'hash-ab',
+                        ...(evidence ? { evidence: [...evidence] } : { evidence: undefined }),
+                        receipt
+                    })
+                ]
+            }
+        ],
+        []
+    )[0]
+}
+
+test('explicit evidence without a receipt stays pending on conversion', () => {
+    const weak = [
+        ['call'],
+        ['notification'],
+        ['execution'],
+        ['delivery'],
+        ['call', 'execution'],
+        ['notification', 'execution'],
+        ['delivery', 'execution'],
+        ['receipt'],
+        ['snapshot'],
+        ['receipt', 'snapshot'],
+        ['execution', 'snapshot']
+    ] as const
+    for (const evidence of weak) {
+        const converted = linkedEvidence(evidence, undefined)
+        assert.equal(converted.receipt, undefined, evidence.join(','))
+        assert.deepEqual(converted.evidence, evidence)
+    }
+    const later = linkedEvidence(['execution', 'receipt'], 'tx-b')
+    assert.equal(later.receipt, 'tx-b')
+    assert.equal(linkedEvidence(['receipt'], 'tx-b').receipt, 'tx-b')
+    const implicit = linkedEvidence(undefined, undefined)
+    assert.equal(implicit.receipt, 'tx-b')
+    assert.ok(implicit.evidence?.includes('receipt'))
+})
+
+test('an aborted link never settles from delivery', () => {
+    const link = {
+        message: {
+            hash: 'hash-ab',
+            src: 'A',
+            dest: 'B',
+            createdLt: '1',
+            bounce: false,
+            bounced: false,
+            body: '',
+            value: '100'
+        },
+        sender: { event: 'tx-a', lt: '1', hash: 'tx-a' },
+        index: 0,
+        recipient: { event: 'tx-b', lt: '2', hash: 'tx-b' },
+        returned: false,
+        delivery: 'confirmed' as const,
+        aborted: true
+    }
+    const base = {
+        id: 'credit-ab',
+        kind: 'credit' as const,
+        settles: 'obl-ab',
+        transfer: 'transfer-ab',
+        owner: 'B',
+        asset: 'TON',
+        unit: 'nanotons',
+        account: 'B',
+        position: 15,
+        link: link as never
+    }
+    assert.equal(settlementFromDelivery({ ...base, aborted: false }), undefined)
+    assert.equal(settlementFromDelivery({ ...base, aborted: true }), undefined)
+    assert.equal(settlementFromDelivery(base), undefined)
+    const live = settlementFromDelivery({ ...base, link: { ...link, aborted: false } as never })
+    assert.equal(live?.amount, 100n)
+})
+
+test('an incoming obligation keeps the parent transaction binding', () => {
+    const incoming = entriesFromLinkedTransactions(
+        [
+            { id: 'tx-a', position: 0, entries: [] },
+            {
+                id: 'tx-b',
+                position: 1,
+                parentId: 'tx-a',
+                input: { sender: 'A', recipient: 'B', messageHash: 'hash-ab', amount: 100n },
+                entries: [
+                    entry({
+                        id: 'obl-ab',
+                        kind: 'credit',
+                        account: 'B',
+                        owner: 'B',
+                        amount: 100n,
+                        sender: 'A',
+                        recipient: 'B',
+                        messageHash: 'hash-ab',
+                        senderTransaction: 'tx-a',
+                        recipientTransaction: 'tx-b'
+                    })
+                ]
+            }
+        ],
+        []
+    )
+    assert.equal(incoming[0].senderTransaction, 'tx-a')
 })

@@ -570,14 +570,15 @@ export function reconcileLedger(
                 (entry) =>
                     entry.receipt !== undefined &&
                     entry.receipt !== '' &&
-                    entry.evidence.includes('receipt') &&
-                    entry.evidence.includes('snapshot') &&
+                    entry.evidence?.includes('receipt') &&
+                    entry.evidence?.includes('snapshot') &&
                     afterSnapshots.has(keyOf(entry.account, entry.asset, entry.unit, entry.owner))
             )
             .map((entry) => entry.id)
     )
     const openObligations = openObligationAmounts(mergedEntries, confirmedIds)
     const breakdowns = new Map<string, Map<string, LedgerReceiptBreakdown>>()
+    const debitOutputs = new Map<string, string>()
     for (const entry of mergedEntries) {
         const group = groupFor(entry.asset, entry.unit, entry.owner)
         if (entry.settles !== undefined) {
@@ -601,9 +602,21 @@ export function reconcileLedger(
         breakdown[entry.kind] += entry.amount
         const confirmed =
             receipt !== '' &&
-            entry.evidence.includes('receipt') &&
-            entry.evidence.includes('snapshot') &&
+            entry.evidence?.includes('receipt') &&
+            entry.evidence?.includes('snapshot') &&
             afterSnapshots.has(keyOf(entry.account, entry.asset, entry.unit, entry.owner))
+        if (
+            confirmed &&
+            entry.amount < 0n &&
+            entry.senderTransaction !== undefined &&
+            entry.outputIndex !== undefined
+        ) {
+            const key = `${entry.senderTransaction}:${entry.outputIndex}`
+            const other = debitOutputs.get(key)
+            if (other !== undefined && other !== entry.id)
+                throw new Error(`ledger entries ${other} and ${entry.id} claim the same sender output`)
+            debitOutputs.set(key, entry.id)
+        }
         const accountRow = accountFor(entry.account, entry.asset, entry.unit, entry.owner)
         if (confirmed) {
             group.confirmed += entry.amount
@@ -889,13 +902,14 @@ function openObligationAmounts(
             entry.kind === 'return' ||
             (entry.kind === 'obligation' && confirmedIds.has(entry.id))
         if (!countsDelivery) continue
-        const identities = [
-            entry.messageHash === undefined ? undefined : 'message:' + entry.messageHash,
-            entry.senderTransaction === undefined || entry.outputIndex === undefined
-                ? undefined
-                : 'output:' + entry.senderTransaction + ':' + entry.outputIndex,
-            entry.recipientTransaction === undefined ? undefined : 'recipient:' + entry.recipientTransaction
-        ]
+        const outputIdentity =
+            entry.senderTransaction !== undefined && entry.outputIndex !== undefined
+                ? `${entry.kind !== 'return' && entry.amount < 0n ? 'debit-output' : 'output'}:${entry.senderTransaction}:${entry.outputIndex}`
+                : undefined
+        const identities =
+            entry.kind !== 'return' && entry.amount < 0n
+                ? [outputIdentity]
+                : [entry.messageHash ? `hash:${entry.messageHash}` : undefined, outputIdentity]
         for (const identity of identities) {
             if (identity === undefined) continue
             const other = deliveries.get(identity)
@@ -1038,31 +1052,45 @@ function openObligationAmounts(
         // Multi hop obligations name a beneficiary and carry the
         // opening binding instead, because an intermediate sender
         // legitimately settles those.
-        if (
+        const forwarded =
+            entry.openingSender === target.sender &&
+            entry.openingMessageHash !== undefined &&
+            entry.messageHash !== undefined &&
+            entry.messageHash !== entry.openingMessageHash &&
+            entry.senderTransaction !== undefined &&
+            entry.recipientTransaction !== undefined
+        const receiptBound =
+            entry.sender !== target.sender &&
+            entry.receipt !== undefined &&
+            entries.some(
+                (other) =>
+                    other.id !== entry.id &&
+                    other.sender === entry.recipient &&
+                    other.recipient === target.sender
+            )
+        const directMismatch =
             entry.kind === 'credit' &&
             target.beneficiary === undefined &&
-            (((target.messageHash !== undefined ||
-                (target.evidence.includes('delivery') && target.recipient === target.account)) &&
-                target.sender !== undefined &&
-                entry.sender !== undefined &&
-                entry.sender !== target.sender &&
-                entry.openingSender !== target.sender) ||
-                (target.messageHash !== undefined &&
-                    entry.messageHash !== undefined &&
-                    entry.messageHash !== target.messageHash &&
-                    entry.openingMessageHash !== target.messageHash) ||
-                (target.messageHash !== undefined &&
-                    target.sender !== undefined &&
-                    target.senderTransaction !== undefined &&
-                    entry.sender === target.sender &&
-                    entry.senderTransaction !== undefined &&
-                    entry.senderTransaction !== target.senderTransaction &&
-                    entry.openingSender !== target.sender))
-        ) {
+            target.openingSender === undefined &&
+            target.openingRecipient === undefined &&
+            target.openingMessageHash === undefined &&
+            entry.recipient === target.recipient &&
+            !forwarded &&
+            !receiptBound &&
+            ((target.sender !== undefined && entry.sender !== target.sender) ||
+                (target.messageHash !== undefined && entry.messageHash !== target.messageHash) ||
+                (target.senderTransaction !== undefined &&
+                    entry.senderTransaction !== target.senderTransaction) ||
+                (target.outputIndex !== undefined && entry.outputIndex !== target.outputIndex) ||
+                (target.recipientTransaction !== undefined &&
+                    entry.recipientTransaction !== target.recipientTransaction) ||
+                (target.recipientTransaction !== undefined &&
+                    entry.receipt !== undefined &&
+                    entry.receipt !== target.recipientTransaction))
+        if (directMismatch)
             throw new Error(
-                `ledger entry ${entry.id} does not match the sender or message of obligation ${target.id} (opening binding)`
+                `ledger entry ${entry.id} has incomplete message-chain evidence and does not match the sender or message of obligation ${target.id}`
             )
-        }
         if (!confirmedIds.has(entry.id)) continue
         const remaining = (open.get(target.id) as bigint) - entry.amount
         if ((target.amount > 0n && remaining < 0n) || (target.amount < 0n && remaining > 0n))
@@ -1211,7 +1239,13 @@ export interface LedgerLinkedTransaction {
     position: number
     callOnly?: boolean
     aborted?: boolean
-    input?: { sender?: string; recipient?: string; messageHash?: string }
+    input?: {
+        sender?: string
+        recipient?: string
+        messageHash?: string
+        amount?: bigint
+        outputIndex?: number
+    }
     entries: LedgerLinkedEntry[]
 }
 
@@ -1236,7 +1270,9 @@ export function entriesFromLinkedTransactions(
                     : {
                           sender: optionalText(raw.input.sender),
                           recipient: optionalText(raw.input.recipient),
-                          messageHash: optionalText(raw.input.messageHash)
+                          messageHash: optionalText(raw.input.messageHash),
+                          amount: raw.input.amount,
+                          outputIndex: raw.input.outputIndex
                       },
             entries: raw.entries.map((entry) => ({
                 ...entry,
@@ -1376,17 +1412,45 @@ export function entriesFromLinkedTransactions(
                 if (!connected)
                     throw new Error(`ledger entry ${entry.id} is not linked to obligation ${entry.settles}`)
             }
+            const account = transaction.input?.recipient
+            const outgoing =
+                entry.sender === account &&
+                entry.messageHash !== transaction.input?.messageHash &&
+                (entry.kind === 'obligation' || entry.amount < 0n)
+            const child = entry.recipientTransaction ? byId.get(entry.recipientTransaction.trim()) : undefined
+            const namedDebit =
+                outgoing &&
+                entry.amount < 0n &&
+                (entry.senderTransaction !== undefined ||
+                    entry.outputIndex !== undefined ||
+                    entry.recipientTransaction !== undefined)
+            if (
+                namedDebit &&
+                (entry.senderTransaction?.trim() !== transaction.id ||
+                    entry.outputIndex === undefined ||
+                    !child ||
+                    child.parentId?.trim() !== transaction.id ||
+                    child.input?.sender !== entry.sender ||
+                    child.input?.recipient !== entry.recipient ||
+                    child.input?.messageHash !== entry.messageHash ||
+                    child.input?.amount !== -entry.amount ||
+                    child.input?.outputIndex !== entry.outputIndex)
+            )
+                throw new Error(`ledger entry ${entry.id} does not match the named child transaction input`)
             if (
                 entry.recipientTransaction !== undefined &&
                 entry.kind !== 'instruction' &&
-                entry.recipientTransaction.trim() !== transaction.id
+                (outgoing
+                    ? child?.parentId?.trim() !== transaction.id
+                    : entry.recipientTransaction.trim() !== transaction.id)
             )
                 throw new Error(
                     `ledger entry ${entry.id} recipient transaction does not match its transaction`
                 )
             if (entry.senderTransaction !== undefined) {
                 const parent = byId.get(transaction.parentId ?? '')
-                const expectedSenderTransaction = entry.kind === 'instruction' ? transaction.id : parent?.id
+                const expectedSenderTransaction =
+                    outgoing || entry.kind === 'instruction' ? transaction.id : parent?.id
                 if (
                     expectedSenderTransaction === undefined ||
                     entry.senderTransaction.trim() !== expectedSenderTransaction
@@ -1416,23 +1480,31 @@ export function entriesFromLinkedTransactions(
             // claim, not a receipt. Sitting in an executed transaction
             // does not promote it, and a receipt reference carried by
             // such a row confirms nothing.
-            const weakOnly =
+            const explicitNoReceipt =
                 entry.evidence !== undefined &&
                 entry.evidence.length > 0 &&
-                entry.evidence.every(
-                    (item) => item === 'call' || item === 'notification' || item === 'snapshot'
-                )
+                (entry.receipt === undefined ||
+                    entry.evidence.every(
+                        (item) => item === 'call' || item === 'notification' || item === 'snapshot'
+                    ))
             const unconfirmed =
-                transaction.callOnly || transaction.aborted || entry.kind === 'obligation' || weakOnly
+                transaction.callOnly ||
+                transaction.aborted ||
+                entry.kind === 'obligation' ||
+                explicitNoReceipt
             return {
                 ...entry,
                 position: transaction.position,
                 receipt: unconfirmed ? undefined : (entry.receipt ?? transaction.id),
-                evidence: unconfirmed
-                    ? ([...new Set([...(entry.evidence ?? []), 'call'])] as LedgerEvidence[])
-                    : afterSnapshots.has(keyOf(entry.account, entry.asset, entry.unit, entry.owner))
-                      ? ([...new Set([...(entry.evidence ?? []), 'receipt', 'snapshot'])] as LedgerEvidence[])
-                      : ([...new Set([...(entry.evidence ?? []), 'receipt'])] as LedgerEvidence[])
+                evidence: explicitNoReceipt
+                    ? [...(entry.evidence ?? [])]
+                    : unconfirmed
+                      ? ([...new Set([...(entry.evidence ?? []), 'call'])] as LedgerEvidence[])
+                      : afterSnapshots.has(keyOf(entry.account, entry.asset, entry.unit, entry.owner))
+                        ? ([
+                              ...new Set([...(entry.evidence ?? []), 'receipt', 'snapshot'])
+                          ] as LedgerEvidence[])
+                        : ([...new Set([...(entry.evidence ?? []), 'receipt'])] as LedgerEvidence[])
             }
         })
     )
@@ -1466,7 +1538,7 @@ export interface DeliveredSettlement {
 // 'execution' and 'receipt' only when a recipient transaction executed
 // it, and 'snapshot' only with a matching after snapshot.
 export function settlementFromDelivery(input: DeliveredSettlement): LedgerEntry | undefined {
-    if (input.aborted ?? input.link.aborted) {
+    if (input.aborted || input.link.aborted) {
         return undefined
     }
     const { link } = input
