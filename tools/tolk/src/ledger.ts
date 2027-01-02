@@ -1061,11 +1061,13 @@ function openObligationAmounts(
             entry.recipientTransaction !== undefined
         const receiptBound =
             entry.sender !== target.sender &&
-            entry.receipt !== undefined &&
+            entry.receipt?.trim() !== '' &&
             entries.some(
                 (other) =>
                     other.id !== entry.id &&
-                    other.sender === entry.recipient &&
+                    ((entry.transfer !== undefined && other.transfer === entry.transfer) ||
+                        other.settles === target.id) &&
+                    other.sender === (entry.recipient ?? target.recipient) &&
                     other.recipient === target.sender
             )
         const directMismatch =
@@ -1074,7 +1076,7 @@ function openObligationAmounts(
             target.openingSender === undefined &&
             target.openingRecipient === undefined &&
             target.openingMessageHash === undefined &&
-            entry.recipient === target.recipient &&
+            (entry.recipient ?? target.recipient) === target.recipient &&
             !forwarded &&
             !receiptBound &&
             ((target.sender !== undefined && entry.sender !== target.sender) ||
@@ -1343,6 +1345,8 @@ export function entriesFromLinkedTransactions(
             transaction.aborted === true,
             transaction.input?.sender,
             transaction.input?.recipient,
+            transaction.input?.amount?.toString(),
+            transaction.input?.outputIndex,
             transaction.input?.messageHash,
             transaction.entries
                 .map((entry) =>
@@ -1417,17 +1421,26 @@ export function entriesFromLinkedTransactions(
                 entry.sender === account &&
                 entry.messageHash !== transaction.input?.messageHash &&
                 (entry.kind === 'obligation' || entry.amount < 0n)
-            const child = entry.recipientTransaction ? byId.get(entry.recipientTransaction.trim()) : undefined
+            const child =
+                entry.recipientTransaction !== undefined
+                    ? byId.get(entry.recipientTransaction.trim())
+                    : unique.find(
+                          (candidate) =>
+                              candidate.parentId?.trim() === transaction.id &&
+                              candidate.input?.messageHash === entry.messageHash
+                      )
             const namedDebit =
                 outgoing &&
                 entry.amount < 0n &&
-                (entry.senderTransaction !== undefined ||
-                    entry.outputIndex !== undefined ||
-                    entry.recipientTransaction !== undefined)
+                (entry.recipientTransaction !== undefined ||
+                    unique.some((candidate) => candidate.parentId?.trim() === transaction.id))
             if (
                 namedDebit &&
-                (entry.senderTransaction?.trim() !== transaction.id ||
-                    entry.outputIndex === undefined ||
+                (entry.recipientTransaction === undefined ||
+                    (entry.senderTransaction === undefined && entry.recipientTransaction !== undefined) ||
+                    (entry.senderTransaction !== undefined &&
+                        entry.senderTransaction.trim() !== transaction.id) ||
+                    (entry.outputIndex === undefined && entry.recipientTransaction !== undefined) ||
                     !child ||
                     child.parentId?.trim() !== transaction.id ||
                     child.input?.sender !== entry.sender ||
@@ -1483,10 +1496,19 @@ export function entriesFromLinkedTransactions(
             const explicitNoReceipt =
                 entry.evidence !== undefined &&
                 entry.evidence.length > 0 &&
-                (entry.receipt === undefined ||
+                !(entry.evidence.includes('receipt') && (entry.receipt?.trim() ?? '') !== '') &&
+                (entry.evidence.includes('receipt') ||
+                    (entry.receipt?.trim() ?? '') === '' ||
                     entry.evidence.every(
-                        (item) => item === 'call' || item === 'notification' || item === 'snapshot'
-                    ))
+                        (kind) =>
+                            kind === 'call' ||
+                            kind === 'notification' ||
+                            kind === 'execution' ||
+                            kind === 'snapshot'
+                    )) &&
+                entry.receipt !== transaction.id &&
+                entry.recipientTransaction !== transaction.id &&
+                !(entry.senderTransaction !== undefined && entry.recipientTransaction !== undefined)
             const unconfirmed =
                 transaction.callOnly ||
                 transaction.aborted ||

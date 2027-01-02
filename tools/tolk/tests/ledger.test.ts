@@ -47,7 +47,7 @@ function entry(partial: Partial<LedgerEntry> = {}): LedgerEntry {
         unit: 'nanotons',
         owner: 'alice',
         amount: 0n,
-        evidence: ['receipt', 'snapshot'],
+        evidence: ['receipt', 'snapshot'] as LedgerEvidence[],
         receipt: 'r1',
         position: 15,
         ...partial
@@ -168,7 +168,7 @@ test('reports unexplained changes for every observed owner and asset', () => {
 
 test('merges later evidence for a known id in either order and counts it once', () => {
     const callOnly = entry({ amount: 60n, evidence: ['call'], receipt: undefined })
-    const confirming = entry({ amount: 60n, evidence: ['receipt', 'snapshot'] })
+    const confirming = entry({ amount: 60n, evidence: ['receipt', 'snapshot'] as LedgerEvidence[] })
     for (const entries of [
         [callOnly, confirming],
         [confirming, callOnly]
@@ -2319,7 +2319,7 @@ test('compareLedgers reports changed entry fields and their first position with 
         id: 'payment-a',
         amount: 60n,
         position: 13,
-        evidence: ['receipt', 'snapshot'],
+        evidence: ['receipt', 'snapshot'] as LedgerEvidence[],
         receipt: 'receipt-a',
         transfer: 'transfer-a',
         sender: 'sender-a',
@@ -2333,7 +2333,7 @@ test('compareLedgers reports changed entry fields and their first position with 
         id: 'payment-b',
         amount: 40n,
         position: 17,
-        evidence: ['receipt', 'snapshot'],
+        evidence: ['receipt', 'snapshot'] as LedgerEvidence[],
         receipt: 'receipt-b',
         transfer: 'transfer-b',
         sender: 'sender-b',
@@ -2850,7 +2850,12 @@ test('a different message does not close a prepared direct transfer', () => {
     assert.equal(group(matching, 'alice').confirmed, 100n)
     assert.equal(group(matching, 'alice').outstanding, 0n)
     const confirmed = reconcileLedger(window, snaps, [
-        { ...obligation, account: 'B', evidence: ['receipt', 'snapshot'], receipt: 'tx-b' }
+        {
+            ...obligation,
+            account: 'B',
+            evidence: ['receipt', 'snapshot'] as LedgerEvidence[],
+            receipt: 'tx-b'
+        }
     ])
     assert.equal(group(confirmed, 'alice').confirmed, 100n)
     assert.equal(group(confirmed, 'alice').outstanding, 0n)
@@ -3012,7 +3017,7 @@ test('a sender output is debited once, in either row order', () => {
     assert.equal(group(other, 'B').difference, 0n)
 })
 
-function directSettlement(obligation: object, credit: object) {
+function directSettlement(obligation: object, credit: object, extra: ReturnType<typeof entry>[] = []) {
     return reconcileLedger(
         window,
         [snapshot({ account: 'B', owner: 'B', before: 0n, after: 100n })],
@@ -3039,7 +3044,8 @@ function directSettlement(obligation: object, credit: object) {
                 transfer: 'transfer-ab',
                 settles: 'obl-ab',
                 ...credit
-            })
+            }),
+            ...extra
         ]
     )
 }
@@ -3424,4 +3430,200 @@ test('an incoming obligation keeps the parent transaction binding', () => {
         []
     )
     assert.equal(incoming[0].senderTransaction, 'tx-a')
+})
+
+test('supplied weak evidence stays pending despite a claimed receipt', () => {
+    for (const evidence of [
+        ['execution'],
+        ['call'],
+        ['notification'],
+        ['execution', 'call'],
+        ['snapshot'],
+        ['receipt'],
+        ['receipt', 'snapshot']
+    ]) {
+        const receipt = evidence.includes('receipt') ? '   ' : 'claimed-receipt'
+        assert.equal(linkedEvidence(evidence as LedgerEvidence[], receipt).receipt, undefined)
+    }
+    assert.equal(linkedEvidence(['receipt', 'snapshot'], 'real').receipt, 'real')
+})
+test('60 JET stays outstanding until a later receipt counts it once', () => {
+    const due = entry({
+        id: 'due-jet',
+        kind: 'obligation',
+        account: 'b',
+        owner: 'bob',
+        amount: 60n,
+        asset: 'JET',
+        unit: 'jettons',
+        sender: 'a',
+        recipient: 'b',
+        evidence: [],
+        receipt: undefined
+    })
+    const weak = entry({
+        id: 'credit-jet',
+        account: 'b',
+        owner: 'bob',
+        amount: 60n,
+        asset: 'JET',
+        unit: 'jettons',
+        sender: 'a',
+        recipient: 'b',
+        settles: 'due-jet',
+        evidence: ['execution'],
+        receipt: 'claimed-receipt'
+    })
+    const fee = entry({
+        id: 'fee',
+        kind: 'fee',
+        account: 'b',
+        owner: 'bob',
+        amount: -1n,
+        sender: 'b',
+        recipient: 'b'
+    })
+    const snaps = (jet: bigint) => [
+        snapshot({ account: 'b', owner: 'bob', after: jet, asset: 'JET', unit: 'jettons' }),
+        snapshot({ account: 'b', owner: 'bob', after: -1n })
+    ]
+    const pending = group(reconcileLedger(window, snaps(0n), [due, weak, fee]), 'bob', 'JET', 'jettons')
+    assert.equal(pending.difference, 0n)
+    assert.equal(pending.outstanding, 60n)
+    const later = { ...weak, evidence: ['receipt', 'snapshot'] as LedgerEvidence[], receipt: 'real-receipt' }
+    const settled = group(
+        reconcileLedger(window, snaps(60n), [due, later, later, fee]),
+        'bob',
+        'JET',
+        'jettons'
+    )
+    assert.equal(settled.difference, 0n)
+    assert.equal(settled.outstanding, 0n)
+})
+test('undefined recipient and unrelated instruction do not bind direct credit', () => {
+    assert.throws(() => directSettlement({}, { recipient: undefined, sender: 'D' }))
+    const unrelated = entry({
+        id: 'unrelated',
+        kind: 'instruction',
+        account: 'B',
+        owner: 'bob',
+        amount: -100n,
+        sender: 'B',
+        recipient: 'A',
+        evidence: ['call'],
+        receipt: undefined
+    })
+    assert.throws(() => directSettlement({}, { recipient: 'B', sender: 'D' }, [unrelated]))
+    assert.equal(group(directSettlement({}, { recipient: 'B', sender: 'A' }), 'B').outstanding, 0n)
+})
+test('outgoing debit runs through the child check', () => {
+    assert.throws(() =>
+        linkedDebit(
+            {
+                kind: 'instruction',
+                messageHash: 'hash-x',
+                senderTransaction: undefined,
+                outputIndex: undefined,
+                recipientTransaction: undefined,
+                receipt: undefined
+            },
+            {}
+        )
+    )
+    assert.equal(
+        linkedDebit(
+            {
+                kind: 'instruction',
+                messageHash: 'hash-ab',
+                senderTransaction: undefined,
+                outputIndex: undefined,
+                recipientTransaction: undefined,
+                receipt: undefined
+            },
+            {}
+        )[0]?.amount,
+        -60n
+    )
+})
+test('replay conflicts in input amount or output index are rejected', () => {
+    const row = entry({
+        id: 'row-c',
+        account: 'c',
+        owner: 'carol',
+        amount: 60n,
+        sender: 'b',
+        recipient: 'c',
+        messageHash: 'hash-bc'
+    })
+    const base = {
+        id: 'tx-c',
+        position: 15,
+        input: { sender: 'b', recipient: 'c', amount: 60n, messageHash: 'hash-bc', outputIndex: 0 },
+        entries: [row]
+    }
+    for (const changed of [{ amount: 61n }, { outputIndex: 1 }]) {
+        const replay = { ...base, input: { ...base.input, ...changed } }
+        assert.throws(() => entriesFromLinkedTransactions([base, replay], []))
+        assert.throws(() => entriesFromLinkedTransactions([replay, base], []))
+    }
+    assert.equal(entriesFromLinkedTransactions([base, base], []).length, 1)
+})
+test('two distinct credits from one recipient transaction confirm', () => {
+    const due = entry({
+        id: 'due-200',
+        transfer: 't-200',
+        kind: 'obligation',
+        account: 'b',
+        owner: 'bob',
+        amount: 200n,
+        sender: 'a',
+        recipient: 'b',
+        evidence: [],
+        receipt: undefined
+    })
+    const first = entry({
+        id: 'credit-1',
+        transfer: 't-200',
+        account: 'b',
+        owner: 'bob',
+        amount: 100n,
+        sender: 'a',
+        recipient: 'b',
+        settles: 'due-200',
+        messageHash: 'hash-1',
+        senderTransaction: 'tx-a',
+        outputIndex: 0,
+        recipientTransaction: 'tx-b',
+        receipt: 'receipt-b'
+    })
+    const second = entry({
+        id: 'credit-2',
+        transfer: 't-200',
+        account: 'b',
+        owner: 'bob',
+        amount: 100n,
+        sender: 'a',
+        recipient: 'b',
+        settles: 'due-200',
+        messageHash: 'hash-2',
+        senderTransaction: 'tx-a',
+        outputIndex: 1,
+        recipientTransaction: 'tx-b',
+        receipt: 'receipt-b'
+    })
+    for (const credits of [
+        [first, second],
+        [second, first]
+    ]) {
+        const result = group(
+            reconcileLedger(
+                window,
+                [snapshot({ account: 'b', owner: 'bob', after: 200n })],
+                [due, ...credits]
+            ),
+            'bob'
+        )
+        assert.equal(result.difference, 0n)
+        assert.equal(result.outstanding, 0n)
+    }
 })
